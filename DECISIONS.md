@@ -1,5 +1,73 @@
 # DECISIONS.md
 
+## Task: realtime runs via tik state-hash + feat `callback` (2026-11-29)
+
+### Plan (2026-11-29)
+- Why: stat web's runs view refreshes only by manual reload / auto-reload poll; on every
+  `/add-event` to stat back the web should immediately show the new picture.
+- Mechanism (user design): (1) new shared feat feature `callback` v1 — when injected into a
+  backend it reads envs: trigger endpoint + callback request (structure from `req` feat);
+  mounted on the trigger path it fires the request after each successful (2xx) response,
+  fire-and-forget. Default body = current time string (built-in `{{$now}}` placeholder).
+  (2) stat@back mounts it on `/add-event` targeting tik `POST /updateEventsState`, bumping
+  one pool entry — the state-hash entry `stat__statehash` (cur = time string, no len/stt →
+  never ticked by tik). stat back code unchanged (env rows only). (3) stat@web on mount
+  connects to tik SSE (`GET /sse/stat`, fetch-streaming since EventSource can't send
+  headers), diffs the hash each 1s broadcast, and calls `/get-deploy-runs` on change.
+- Auth (question unanswered → chosen default): one baked shared token provisioned in tik
+  storage via open `POST /save-temp/save` (userHandler 'stat'); browser + stat back both
+  present constant `x-web-host-url=https://stat.twc1.net` → one token file serves both.
+  tik: zero code changes.
+- Feature env rows: FEAT_CALLBACK_SLOT (toggle) / _ENDPOINT / _TARGET / _METHOD (default
+  POST) / _HEADERS (JSON, ${ENV} refs) / _BODY (JSON, ${ENV} + {{$now}}) / _TIMEOUT_S
+  (default 5). Dormant without SLOT row; stat's .env.example documents them commented.
+- web env: TIK_URL + TIK_TOKEN baked at deploy (env.js via safe); tikLive.ts silent no-op
+  when unset.
+- Pool exists only while ≥1 tab listens → callbacks with nobody connected fail harmlessly
+  (logged); page mount always does its own initial loadRuns.
+- Deploy order: feat -d (stat back fetches feature code from FEAT_URL at boot) →
+  provisioning curl on prod tik → stat -d (back env rows + web env.js rows).
+
+### Progress (2026-11-29)
+- feat: `back/spec/callback.md` + `features/callback/v1/js-node/{callback.js,callback.d.ts,index.js}` +
+  `v1/feat.json` catalog entry. `attach(app, settings)` = legacy-attach form (works on
+  stat's loader v3 AND tik's v4: both pass `{...FEAT_<ID>_* rows lowercased, slot, mount?}`);
+  mounts `app.use(<endpoint>, mw)`, fires on `res finish` 2xx only, fire-and-forget,
+  misconfig at attach → loader logs + skips (dormant). Placeholders: `${ENV}` refs first
+  (req pattern), `{{$now}}` = fire-time ISO string (default body when _BODY absent).
+  GOTCHA fixed in tests: the req-style placeholder regex needs an optional `$` inside the
+  braces (`\{\{\s*\$?(…)`) or `{{$now}}` never matches. Tests `back/test/callback.test.mjs`
+  15/15 green; req + backend-slots-v4 regression suites green (25/25). Docs updated
+  (docs/feature-slots.md: new "self-mounting" back-slot row + stat consumers cell;
+  know/entries/feature-slots.md: same).
+- stat back: ZERO code changes. `.env.example` += commented dormant block (SLOT/ENDPOINT/
+  TARGET/METHOD/HEADERS/BODY/TIMEOUT_S + TIK_URL); dev `.env` carries local-e2e rows.
+- stat web: `src/tikLive.ts` — fetch-stream SSE (EventSource can't send Authorization),
+  parses init + per-second `{config}` frames, extracts `stat__statehash`.cur, fires
+  onChange on diff (first frame = baseline), reconnect backoff 1→5s, silent no-op without
+  TIK_URL/TIK_TOKEN. `x-web-host-url` is a CONSTANT (default https://stat.twc1.net,
+  TIK_WEB_URL override) — dev ports are random so location.origin can't be the storage
+  key. DeployTab: `useEffect(() => connectTikLive({onChange: loadRuns}), [])`; manual
+  reload + autoReload untouched. web/.env += dev TIK_URL (http://localhost:3202/tik) +
+  TIK_TOKEN. tsc: only the pre-existing rc-picker error; parcel build OK.
+- tik: ZERO code changes. PROVISIONING GOTCHA: `authenticate()` looks up
+  `storage/<sanitize(encodeURIComponent(hostOrigin))>/<md5-16(token)>.json`, but
+  `save-temp/save` sanitizes the RAW path — a plain `https://stat.twc1.net` path lands in
+  a DIFFERENT dir than auth reads. The provisioning curl must pass the URL-ENCODED path:
+  `path: "https%3A%2F%2Fstat.twc1.net"` (then save-temp/check returns true).
+- E2E verified locally (feat :5477 + tik :3202 with PRJ_AUTH_ENABLED=true +
+  HST_API_PREFIX=/tik + stat back :3230 + web dev :1230 in IAB): POST /add-event → 201 →
+  `[feat-callback] fired → tik HTTP 200` → listener received
+  `{"config":{"stat__statehash":{"cur":"…"}}}` next tick → page refetched runs with NO
+  reload/click: SLAVE_END appeared in the timeline + a brand-new run (900402) appeared at
+  the top of the list within ~4s, twice in a row. Negatives: add-event with no listener →
+  still 201, callback logs HTTP 500 (Pool not found) harmlessly; 4xx add-event → no
+  callback fired. Cleanup: 6 z-test-live rows deleted from events (0 remaining), dev
+  servers stopped (ports 3202/3230/5477/1230 free), tik storage test token files removed.
+- NOT deployed — order: 1) feat `-d`, 2) provisioning curl on prod tik (encoded path!),
+  3) stat `-d` (Render env rows FEAT_CALLBACK_*+TIK_URL; web env.js rows TIK_URL/TIK_TOKEN).
+  Any row absent = old behavior (feature dormant, tikLive no-op).
+
 ## Task: timeline top padding (2026-11-27, 2)
 
 - Why: the first timeline item's title was partly clipped by the top of the

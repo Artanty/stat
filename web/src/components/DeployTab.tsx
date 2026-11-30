@@ -3,6 +3,7 @@ import { EyeInvisibleOutlined, EyeOutlined, LeftOutlined, RightOutlined, SearchO
 import React, { useEffect, useMemo, useState } from 'react';
 import { FeatureSlot } from '../FeatureSlot';
 import { DeployRun, getDeployRuns } from '../api.service';
+import { connectTikLive } from '../tikLive';
 import { useTheme } from '../theme';
 import {
   BRANCH_CHIPS,
@@ -126,6 +127,11 @@ export const DeployTab: React.FC = () => {
     loadRuns();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // live updates: tik state-hash listener — onChange fires when any /add-event bumped
+  // the hash (feat `callback` chain); silent no-op without TIK_URL/TIK_TOKEN envs
+  useEffect(() => connectTikLive({ onChange: () => { loadRuns(); } }), []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
 
   // periodic reload when a non-'-' interval is selected
   useEffect(() => {

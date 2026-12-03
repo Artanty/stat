@@ -158,7 +158,9 @@ export const DeployTab: React.FC = () => {
       } else {
         cur.count += 1;
         if (!cur.namespaces.includes(r.namespace)) cur.namespaces.push(r.namespace);
-        if (r.startDate > cur.lastRun.startDate) cur.lastRun = r;
+        // last by ACTIVITY (endDate, same as the list order) — the badge and the
+        // "rerun flow" gating must agree on what the project's last run is
+        if (r.endDate > cur.lastRun.endDate) cur.lastRun = r;
       }
     }
     return Array.from(map.entries())
@@ -231,28 +233,86 @@ export const DeployTab: React.FC = () => {
 
   const run = useMemo(() => runs.find((r) => r.workflowRunId === selectedId) ?? null, [runs, selectedId]);
 
-  // a retriggered run has several attempts under one workflowRunId; null = follow the newest
+  // 2-level pagination: level 1 = flow executions (a flow rerun / defer-resume opens
+  // a new one), level 2 = master attempts within the selected flow execution (an
+  // action rerun re-runs the whole workflow under the same run id); null = follow the newest
+  const [flowAttemptIdx, setFlowAttemptIdx] = useState<number | null>(null);
   const [attemptIdx, setAttemptIdx] = useState<number | null>(null);
   useEffect(() => {
+    setFlowAttemptIdx(null);
     setAttemptIdx(null);
   }, [selectedId]);
 
-  const attemptList = useMemo(() => {
+  const flowAttemptList = useMemo(() => {
     if (!run) return [];
-    return run.attempts?.length
-      ? run.attempts
-      : [{ startDate: run.startDate, endDate: run.endDate, hasError: run.hasError, stages: run.stages, events: run.events }];
+    return run.flowAttempts?.length
+      ? run.flowAttempts
+      : [{ startDate: run.startDate, endDate: run.endDate, hasError: run.hasError, stages: run.stages, events: run.events, attempts: run.attempts ?? [] }];
   }, [run]);
+  const flowIdx = flowAttemptIdx === null || flowAttemptIdx >= flowAttemptList.length ? flowAttemptList.length - 1 : flowAttemptIdx;
+  const flowAttempt = flowAttemptList[flowIdx];
+
+  const attemptList = useMemo(() => {
+    if (!flowAttempt) return [];
+    return flowAttempt.attempts?.length
+      ? flowAttempt.attempts
+      : [{ startDate: flowAttempt.startDate, endDate: flowAttempt.endDate, hasError: flowAttempt.hasError, stages: flowAttempt.stages, events: flowAttempt.events }];
+  }, [flowAttempt]);
   const idx = attemptIdx === null || attemptIdx >= attemptList.length ? attemptList.length - 1 : attemptIdx;
   const attempt = attemptList[idx];
+
+  // "rerun flow" re-triggers the project's LATEST tag — only meaningful on the
+  // project's last run card (on an older run it would silently rerun something else)
+  const isLastRun = useMemo(
+    () => !!run && run.workflowRunId === projects.find((p) => p.projectId === run.projectId)?.lastRun.workflowRunId,
+    [run, projects]
+  );
 
   const masterSteps = attempt?.stages.MASTER_END?.steps ?? attempt?.stages.MASTER_ERROR?.steps ?? [];
   const slaveSteps = attempt?.stages.SLAVE_END?.steps ?? attempt?.stages.SLAVE_ERROR?.steps ?? [];
   const slaveWorkflowGenerated = SLAVE_WORKFLOW_MARKS.some((m) => masterSteps.includes(m));
 
+  // rerun buttons live AT the timeline step they redo (features stay behind
+  // FeatureSlot; only URLs/attrs flow from here): "rerun flow" at the flow-webhook
+  // step — gated to the project's last run; "rerun serf" at the master-start step —
+  // it reRuns the gh-action from exactly there (hidden for flow-only attempts,
+  // there is no action run to re-run)
+  const timelineActions = useMemo(() => ({
+    flowStart: isLastRun && flowAttempt?.stages.FLOW_START ? (
+      <FeatureSlot
+        slot="flow-retrigger"
+        attrs={{
+          project: run!.projectId.replace(/@github$/, ''),
+          namespace: run!.namespace,
+          label: 'rerun flow',
+        }}
+      />
+    ) : undefined,
+    masterStart: !run?.flowOnly && attempt?.stages.MASTER_START ? (
+      <FeatureSlot
+        slot="run-retrigger"
+        attrs={{
+          project: run!.projectId.replace(/@github$/, ''),
+          namespace: run!.namespace,
+          label: 'rerun serf',
+        }}
+      />
+    ) : undefined,
+  }), [isLastRun, flowAttempt, attempt, run]);
+
   const timelineItems = useMemo(
-    () => (attempt ? buildTimelineItems(attempt.stages, masterSteps, slaveSteps, colors.border) : []),
-    [attempt, masterSteps, slaveSteps, colors.border]
+    () => (attempt
+      ? buildTimelineItems(
+          // the flow steps belong to the LEVEL-1 execution, the master/slave steps
+          // to the LEVEL-2 attempt — the timeline shows both (keys are disjoint)
+          { ...flowAttempt?.stages, ...attempt.stages },
+          masterSteps,
+          slaveSteps,
+          colors.border,
+          timelineActions,
+        )
+      : []),
+    [attempt, flowAttempt, masterSteps, slaveSteps, colors.border, timelineActions]
   );
 
   const hideBtn = (
@@ -371,8 +431,13 @@ export const DeployTab: React.FC = () => {
                       <Tag>{r.namespace}</Tag>
                       {r.tag && <Text type="secondary">v{r.tag}</Text>}
                       {r.retriggered && (
-                        <Tooltip title={`retriggered ${r.retriggeredAt ? fmtDate(r.retriggeredAt) : ''}`}>
-                          <Tag color="purple">retriggered</Tag>
+                        <Tooltip title={`action retriggered ${r.retriggeredAt ? fmtDate(r.retriggeredAt) : ''}`}>
+                          <Tag color="purple">action retriggered</Tag>
+                        </Tooltip>
+                      )}
+                      {r.flowRetriggered && (
+                        <Tooltip title={`flow retriggered ${r.flowRetriggeredAt ? fmtDate(r.flowRetriggeredAt) : ''}`}>
+                          <Tag color="gold">flow retriggered</Tag>
                         </Tooltip>
                       )}
                     </Space>
@@ -414,24 +479,46 @@ export const DeployTab: React.FC = () => {
                   ) : (
                     <Text code>run {run.workflowRunId}</Text>
                   )}
-                  {/* feat run-retrigger slot: redeploy v2 button — the thru/req
-                      machinery lives in the feature; this app only passes the run's
-                      project/namespace (src/thru come from the config row in feat.ts).
-                      flowOnly runs have no GitHub run to re-run, so the slot is hidden */}
-                  {!run.flowOnly && (
-                    <FeatureSlot
-                      slot="run-retrigger"
-                      attrs={{
-                        project: run.projectId.replace(/@github$/, ''),
-                        namespace: run.namespace,
-                      }}
-                    />
+                  {run.runIds?.length > 1 && (
+                    <Tooltip title={`reruns merged: ${run.runIds.join(', ')}`}>
+                      <Tag color="cyan">{run.runIds.length} runs</Tag>
+                    </Tooltip>
                   )}
                 </Space>
                 <div style={{ color: colors.text, marginTop: 4 }}>{run.commitMessage || '—'}</div>
                 <Text type="secondary" style={{ fontSize: 12 }}>
                   {fmtRange(attempt?.startDate ?? run.startDate, attempt?.endDate ?? run.endDate)}
                 </Text>
+                {flowAttemptList.length > 1 && (
+                  <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <Button
+                      size="small"
+                      icon={<LeftOutlined />}
+                      disabled={flowIdx === 0}
+                      onClick={() => { setFlowAttemptIdx(flowIdx - 1); setAttemptIdx(null); }}
+                    />
+                    {flowAttemptList.map((_, i) => (
+                      <Button
+                        key={i}
+                        size="small"
+                        type={i === flowIdx ? 'primary' : 'default'}
+                        onClick={() => { setFlowAttemptIdx(i); setAttemptIdx(null); }}
+                        style={{ minWidth: 28 }}
+                      >
+                        {i + 1}
+                      </Button>
+                    ))}
+                    <Button
+                      size="small"
+                      icon={<RightOutlined />}
+                      disabled={flowIdx === flowAttemptList.length - 1}
+                      onClick={() => { setFlowAttemptIdx(flowIdx + 1); setAttemptIdx(null); }}
+                    />
+                    <Text type="secondary" style={{ fontSize: 12, marginLeft: 4 }}>
+                      flow {flowIdx + 1}/{flowAttemptList.length}
+                    </Text>
+                  </div>
+                )}
                 {attemptList.length > 1 && (
                   <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 4 }}>
                     <Button

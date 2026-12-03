@@ -103,4 +103,96 @@ const ev = (over) => ({ projectId: 'tik@github', namespace: 'back', ...over });
   check('case6: FLOW_END kept', !!r.stages.FLOW_END);
 }
 
+// --- case 7: the production v0.0.19/v0.0.21 bug — a defer-resume flow pair of
+// tag A must NOT hop onto tag B's card (positional merge hopped it before);
+// each card is labeled by ITS OWN tag (ids mimic stat DB rows 142467-142485)
+{
+  const pool = { query: async () => [rows([
+    ev({ id: 1, stage: 'FLOW_START', eventData: JSON.stringify({ tag: '19' }) }),
+    ev({ id: 2, stage: 'FLOW_ERROR', isError: 1, eventData: JSON.stringify({ tag: '19', deferred_to_noy: true }) }),
+    ev({ id: 3, stage: 'FLOW_START', eventData: JSON.stringify({ tag: '19', deferred: true }) }),
+    ev({ id: 4, stage: 'FLOW_END', eventData: JSON.stringify({ tag: '19' }) }),
+    ev({ id: 5, stage: 'MASTER_START', workflowRunId: '700', eventData: '19', commitMessage: 'trig+6' }),
+    ev({ id: 6, stage: 'MASTER_END', workflowRunId: '700', eventData: '19' }),
+    ev({ id: 7, stage: 'SLAVE_START', workflowRunId: '700', eventData: '19' }),
+    ev({ id: 8, stage: 'SLAVE_END', workflowRunId: '700', eventData: '19' }),
+    ev({ id: 9, stage: 'FLOW_ERROR', isError: 1, eventData: JSON.stringify({ tag: '21' }) }),
+    ev({ id: 10, stage: 'FLOW_START', eventData: JSON.stringify({ tag: '21' }) }),
+    ev({ id: 11, stage: 'FLOW_START', eventData: JSON.stringify({ tag: '21' }) }),
+    ev({ id: 12, stage: 'FLOW_END', eventData: JSON.stringify({ tag: '21' }) }),
+    ev({ id: 13, stage: 'MASTER_START', workflowRunId: '800', eventData: '21', commitMessage: 'capture: shapes' }),
+    ev({ id: 14, stage: 'MASTER_END', workflowRunId: '800', eventData: '21' }),
+    ev({ id: 15, stage: 'SLAVE_START', workflowRunId: '800', eventData: '21' }),
+    ev({ id: 16, stage: 'SLAVE_END', workflowRunId: '800', eventData: '21' }),
+  ])] };
+  const runs = await fetchDeployRuns(pool, {});
+  check('case7: exactly two cards', runs.length === 2, String(runs.length));
+  const r19 = runs.find((r) => r.tag === '19');
+  const r21 = runs.find((r) => r.tag === '21');
+  check('case7: both tags present as labels', !!r19 && !!r21, runs.map((r) => r.tag).join(','));
+  check('case7: card 21 labeled 21 not 19', r21?.tag === '21' && r21?.commitMessage === 'capture: shapes', `${r21?.tag}/${r21?.commitMessage}`);
+  check('case7: card 21 flow attempts = 2 (orphan ERROR, then START,START dedupe, END)', r21?.flowAttempts.length === 2, String(r21?.flowAttempts.length));
+  check('case7: card 21 latest flow attempt holds the master events', r21?.flowAttempts[1]?.attempts.length === 1, JSON.stringify(r21?.flowAttempts.map((f) => f.attempts.length)));
+  check('case7: card 19 flow attempts = 2 (deferred + resume)', r19?.flowAttempts.length === 2, String(r19?.flowAttempts.length));
+  check('case7: no card stays red', r19?.hasError === false && r21?.hasError === false, `${r19?.hasError}/${r21?.hasError}`);
+}
+
+// --- case 8: flow rerun of the SAME tag (trigger-latest) mints a NEW gh run id —
+// still ONE card (no duplicates), two flow attempts, two master attempts
+{
+  const pool = { query: async () => [rows([
+    ev({ stage: 'FLOW_START', eventData: JSON.stringify({ tag: '30' }) }),
+    ev({ stage: 'FLOW_END', eventData: JSON.stringify({ tag: '30' }) }),
+    ev({ stage: 'MASTER_START', workflowRunId: '900', eventData: '30' }),
+    ev({ stage: 'MASTER_END', workflowRunId: '900', eventData: '30' }),
+    ev({ stage: 'FLOW_RETRIGGER', eventData: JSON.stringify({ repo: 'tik', tag: '30' }), commitMessage: 'rerun flow' }),
+    ev({ stage: 'FLOW_START', eventData: JSON.stringify({ tag: '30' }) }),
+    ev({ stage: 'FLOW_END', eventData: JSON.stringify({ tag: '30' }) }),
+    ev({ stage: 'MASTER_START', workflowRunId: '901', eventData: '30' }),
+    ev({ stage: 'MASTER_END', workflowRunId: '901', eventData: '30' }),
+  ])] };
+  const runs = await fetchDeployRuns(pool, {});
+  check('case8: ONE card for the rerun', runs.length === 1, String(runs.length));
+  const r = runs[0];
+  check('case8: both run ids on the card', r.runIds.length === 2 && r.runIds.includes('900') && r.runIds.includes('901'), JSON.stringify(r.runIds));
+  check('case8: workflowRunId = latest run id', r.workflowRunId === '901', r.workflowRunId);
+  check('case8: two flow attempts', r.flowAttempts.length === 2, String(r.flowAttempts.length));
+  check('case8: flattened attempts = 2', r.attempts.length === 2, String(r.attempts.length));
+  check('case8: flowRetriggered flag set', r.flowRetriggered === true);
+  check('case8: action retriggered NOT set', r.retriggered === false);
+}
+
+// --- case 9: serf rerun (RETRIGGER, same run id) keeps one card, adds a master
+// attempt, and the marker's tag is parsed from its runName
+{
+  const pool = { query: async () => [rows([
+    ev({ stage: 'FLOW_START', eventData: JSON.stringify({ tag: '40' }) }),
+    ev({ stage: 'FLOW_END', eventData: JSON.stringify({ tag: '40' }) }),
+    ev({ stage: 'MASTER_START', workflowRunId: '950', eventData: '40' }),
+    ev({ stage: 'MASTER_END', workflowRunId: '950', eventData: '40' }),
+    ev({ stage: 'RETRIGGER', workflowRunId: '950', eventData: JSON.stringify({ project: 'tik@back', runId: 950, runName: 'Deploy tik@back | v40' }) }),
+    ev({ stage: 'MASTER_START', workflowRunId: '950', eventData: '40' }),
+    ev({ stage: 'MASTER_END', workflowRunId: '950', eventData: '40' }),
+  ])] };
+  const runs = await fetchDeployRuns(pool, {});
+  check('case9: one card', runs.length === 1, String(runs.length));
+  const r = runs[0];
+  check('case9: retriggered flag set', r.retriggered === true);
+  check('case9: RETRIGGER marker joined by runName tag', r.tag === '40' && r.stages.FLOW_START !== undefined, `${r.tag}`);
+  check('case9: two master attempts under ONE flow attempt', r.flowAttempts.length === 1 && r.attempts.length === 2, `${r.flowAttempts.length}/${r.attempts.length}`);
+}
+
+// --- case 10: markers with no matching card still surface (flowOnly provisional),
+// and a tagless master event keeps the legacy one-card-per-run-id grouping
+{
+  const pool = { query: async () => [rows([
+    ev({ stage: 'MASTER_START', workflowRunId: '990', eventData: '' }),
+    ev({ stage: 'MASTER_END', workflowRunId: '990', eventData: '' }),
+    ev({ stage: 'MASTER_START', workflowRunId: '991', eventData: '' }),
+  ])] };
+  const runs = await fetchDeployRuns(pool, {});
+  check('case10: legacy tagless runs stay separate cards', runs.length === 2, String(runs.length));
+  check('case10: no card is flowOnly', runs.every((r) => r.flowOnly === false));
+}
+
 process.exit(failed ? 1 : 0);

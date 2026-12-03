@@ -1,5 +1,103 @@
 # DECISIONS.md
 
+## Task: rerun buttons, retrigger chips, 2-level timeline + stale-tag fix (2026-12-03)
+
+### Plan (2026-12-03)
+User spec (6 points): (1) fix "deploy not visible in stat@web" — root-caused on
+seer v0.0.21 (DB ids 142467+): flow groups merge POSITIONALLY (next run whose
+first real event id follows the group) and card labels take the FIRST event's
+tag/commit — so v0.0.19's defer-resume flow pair (142469-70) hopped over the
+v0.0.19 card onto the v0.0.21 card and mislabeled it (card 47111396765 shows
+"0.0.19 / trig+6" while its slave events are the 0.0.21 deploy). Same class as
+the 2026-12-02 task below — fixed together by regrouping, not by relabeling.
+
+Regrouping (back/core/deployRuns.ts): a run card = (projectId, namespace, tag).
+Real events tag = plain-string eventData (serf); flow events tag = eventData
+JSON .tag; RETRIGGER marker tag parsed from runName "| v<tag>". Same-tag reruns
+(/retrigger keeps the gh run id; /trigger-latest mints a NEW one) merge into ONE
+card — no duplicates (spec #4). Legacy no-tag events keep run-id grouping.
+Card: workflowRunId = latest real run id, runIds[] = all; tag/commitMessage
+from the latest master attempt (stale-label fix, spec #1).
+
+Two-level attempts (spec #6): level 1 = flow executions ("flow attempts"): a
+FLOW_START opens a new one only when the current has a terminal FLOW_END/
+FLOW_ERROR (dedupes the double-START fire-and-forget replays; an orphan
+FLOW_ERROR — stat was cold when START got lost — opens one alone). Level 2 =
+existing MASTER_START split, scoped inside a flow attempt. DTO: flowAttempts[]
+(new; each {startDate,endDate,hasError,stages,events,attempts[]}), attempts[]
+stays as the flattened list (mini/back-compat). The old FLOW_ERROR-strip hack
+becomes unnecessary (ERROR closes its own flow attempt; card state = latest).
+
+Markers (spec #5): RETRIGGER (existing, flow /retrigger) → chip "action
+retriggered" (purple); NEW stage FLOW_RETRIGGER posted by flow /trigger-latest
+per dispatched namespace (eventData {repo, tag}, no run id) → chip
+"flow retriggered" (gold). fetchDeployRuns WHERE includes FLOW_RETRIGGER for
+null-runId rows; DTO gains flowRetriggered/flowRetriggeredAt.
+
+Web (DeployTab/deployTimeline/feat.ts/api.service): 'rerun flow' button =
+feat redeploy-button at the 'flow — webhook' timeline step, visible only when
+the opened run is the project's LAST run (lastRun memo fixed to compare
+endDate, not startDate); 'redeploy' button moves into the 'master start' step
+and renames 'rerun serf' (it reRuns the gh-action from exactly that step).
+feat redeploy v4: + optional `label` attr, body now {project, repo} (additive —
+trigger-latest recipe needs the bare repo name). 2-level pager: flow 1/N above
+attempt 1/N. New req recipe FEAT_REQ_TRIGGER_LATEST_* → flow /trigger-latest
+(safe@ rows needed; travels on next stat deploy).
+
+Deploy order: feat v4 first (web pins v4), then stat (-d;), flow push anytime;
+safe@ rows before stat deploy for the button to work.
+
+### Progress (2026-12-03)
+- back/core/deployRuns.ts rewritten per plan. 38/38 logic tests (old 6 cases
+  kept green + new case7-10: production v0.0.19/21 mislabel, same-tag rerun
+  merge, RETRIGGER runName-tag join, legacy tagless grouping). tsc clean.
+- Verified against the PROD DB via local back: card 47111396765 now labeled
+  0.0.21/capture; v0.0.19 keeps its own card; the 2026-12-02 0.0.13/0.0.14
+  mixup splits correctly; seer 0.0.11's four action-rerun run ids merged into
+  ONE card; stat 1.0.30 "action retriggered" marker parses from runName.
+- flow/back/src/triggerTag.ts: posts FLOW_RETRIGGER per dispatched namespace
+  (eventData {repo, tag-stripped-of-v}, no run id) after processTagDeploy.
+  tsc clean.
+- feat redeploy v4 (feat/back/features/redeploy/v4/js-web/index.js): + label
+  attr (default Redeploy), body {project, repo} both spellings, trigger-latest
+  feedback shape. Contract tests 4/4 (feat node --test).
+- stat web: api.service.ts types (runIds, flowRetriggered(+At), flowAttempts);
+  feat.ts pins redeploy v4 + new 'flow-retrigger' slot row (src /req/trigger-latest);
+  deployTimeline.tsx buildTimelineItems(+actions param, flow block renders on
+  orphan FLOW_ERROR, master block only when MASTER_START exists — phantom-step
+  fix); DeployTab (2-level pager flow 1/N over attempt 1/N, chips 'action
+  retriggered' purple / 'flow retriggered' gold, 'N runs' cyan chip for merged
+  run ids, header FeatureSlot removed, lastRun memo by endDate). Browser-verified
+  on the prod-DB local back: v0.0.21 card flow 2/2 pager, attempt-1 view =
+  flow error + "github action not started". parcel build clean; mini envelope
+  serves the corrected label.
+- back/.env.example documents both req recipes.
+- NOT yet live anywhere: feat v4 not pushed (buttons need it — pin means the
+  'rerun serf' button would 404 until feat deploys), stat not committed,
+  flow not committed. safe@ needs FEAT_REQ_TRIGGER_LATEST_* rows (see
+  .env.example) BEFORE the stat deploy so the 'rerun flow' button works.
+
+## Task: run card shows stale tag after flow defer-resume (2026-12-02)
+
+Queued, not started. Found live on seer@github runs (stat DB events ids
+142427+, 2026-12-02): flow dispatch for tag 0.0.13 hit "safe cold → deferred
+to noy wake-and-callback" (FLOW_ERROR 07:02Z); while deferred the project
+pushed a NEW tag 0.0.14; the noy wake resumed the flow at 08:01Z reusing the
+ORIGINAL workflowRunId, so stat grouped both tags into one run card labeled
+"0.0.13" while its stages/commitMessage carry 0.0.14 ("trig+4-up-token").
+No data lost — display/grouping quirk only; the user couldn't find their
+deploy in the web UI because of the stale label.
+
+Fix options (pick on implementation):
+- stat back/web: label a run by the LATEST FLOW_END tag (or show tag
+  changes within a run card when stage eventData tags disagree);
+- flow: mint a fresh workflowRunId on defer-resume when the tag changed
+  (bigger blast radius — breaks the "one dispatch = one run" telemetry link).
+
+Verify: reproduce via a deferred dispatch + new tag push, or query
+`get-deploy-runs {"projectId":"seer@github","limit":8}` and check the
+07:02→08:01 run card shows the latest tag.
+
 ## Task: realtime runs via tik state-hash + feat `callback` (2026-11-29)
 
 ### Plan (2026-11-29)

@@ -72,12 +72,16 @@ export const serfWorkflow = (ev?: DeployEvent): { url: string; label: string } =
   return { url, label: `api v${api} · ${file}` };
 };
 
-// stages of ONE attempt (not the whole merged run) — pass run.stages or attempt.stages
+// stages of ONE attempt (not the whole merged run) — pass run.stages or attempt.stages.
+// actions: optional host-rendered buttons docked under the 'flow — webhook' and
+// 'master start' steps (the rerun-flow / rerun-serf FeatureSlots) — the timeline
+// only places them, it stays feature-agnostic
 export const buildTimelineItems = (
   stages: Partial<Record<DeployStage, DeployEvent>>,
   masterSteps: string[],
   slaveSteps: string[],
-  borderColor: string
+  borderColor: string,
+  actions?: { flowStart?: React.ReactNode; masterStart?: React.ReactNode }
 ): TimelineItem[] => {
   const items: TimelineItem[] = [];
   const push = (key: string, color: string, title: string, time?: string, extra?: React.ReactNode) => {
@@ -105,10 +109,15 @@ export const buildTimelineItems = (
   // flow (webhook service) — FIRST in the timeline, like the master action step.
   // Present from FLOW_START (before the GitHub Action exists) on; steps from the
   // freshest terminal event, falling back to START's prelude while running.
-  if (stages.FLOW_START) {
-    const flowSteps = stages.FLOW_END?.steps ?? stages.FLOW_ERROR?.steps ?? stages.FLOW_START.steps;
-    push('flow-start', 'blue', 'flow — webhook', stages.FLOW_START.eventDate, (
-      <Text type="secondary">github webhook → serf dispatch</Text>
+  // FLOW_ERROR alone also renders: a deferred dispatch whose START got lost
+  // (stat was cold) is still a flow execution worth showing
+  if (stages.FLOW_START || stages.FLOW_ERROR) {
+    const flowSteps = stages.FLOW_END?.steps ?? stages.FLOW_ERROR?.steps ?? stages.FLOW_START?.steps ?? [];
+    push('flow-start', 'blue', 'flow — webhook', stages.FLOW_START?.eventDate ?? stages.FLOW_ERROR?.eventDate, (
+      <Space direction="vertical" size={2}>
+        <Text type="secondary">github webhook → serf dispatch</Text>
+        {actions?.flowStart}
+      </Space>
     ));
     items.push({
       key: 'flow-steps',
@@ -135,24 +144,30 @@ export const buildTimelineItems = (
     }
   }
 
-  // master action lives in the serf repo — link straight to its workflow file
+  // master action lives in the serf repo — link straight to its workflow file.
+  // Rendered only when master events exist: a flow-only attempt (deferred
+  // dispatch, action never started) must not show a phantom master step
+  if (!stages.MASTER_START) return items;
   const serf = serfWorkflow(stages.MASTER_START);
   // 'api vN · <file> ↗ | all ↗ | run ↗' — file link, the repo's full actions
   // list, and the exact master run (runUrl sent by serf since api v3; missing
   // on older events — the link row simply drops it)
   const masterLinks = (
-    <Space size={6} wrap>
-      <a href={serf.url} target="_blank" rel="noreferrer">
-        {serf.label} ↗
-      </a>
-      <a href={SERF_ACTIONS_URL} target="_blank" rel="noreferrer">
-        all ↗
-      </a>
-      {stages.MASTER_START?.runUrl && (
-        <a href={stages.MASTER_START.runUrl} target="_blank" rel="noreferrer">
-          run ↗
+    <Space direction="vertical" size={2}>
+      <Space size={6} wrap>
+        <a href={serf.url} target="_blank" rel="noreferrer">
+          {serf.label} ↗
         </a>
-      )}
+        <a href={SERF_ACTIONS_URL} target="_blank" rel="noreferrer">
+          all ↗
+        </a>
+        {stages.MASTER_START?.runUrl && (
+          <a href={stages.MASTER_START.runUrl} target="_blank" rel="noreferrer">
+            run ↗
+          </a>
+        )}
+      </Space>
+      {actions?.masterStart}
     </Space>
   );
   push('master-start', 'green', 'master start', stages.MASTER_START?.eventDate, masterLinks);

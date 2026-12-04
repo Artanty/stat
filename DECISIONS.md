@@ -1,5 +1,30 @@
 # DECISIONS.md
 
+## Task: mock-event create/delete requests in Postman (2026-12-05)
+
+### Plan (2026-12-05)
+- Why: user wants the tik live-chain mock test as two reusable Postman requests
+  (create mock event / delete mock events). Postman speaks HTTP only and the back
+  has no delete route → add one first.
+- back/app.ts: `POST /delete-events` {projectId} — deletes ALL events of that
+  project; guard: projectId must start `z-` (established mock prefix: z-probe,
+  z-test, z-test-live; anything else 400s so the authless back doesn't become an
+  open wipe API). After a successful delete it bumps the tik statehash directly
+  (axios POST `${TIK_URL}/updateEventsState` {poolId:'stat', stat__statehash:
+  {cur: iso-now}}, 3s timeout, failure logged but not fatal; no TIK_URL = skip)
+  so open stat@web tabs refetch and drop the deleted card without a reload.
+  Response {deleted, tikBumped}. This mirrors what add-event achieves via the
+  feat callback — direct DB deletes don't bump the hash on their own.
+- Deploy: back-only `-d` commit (no web change).
+- Postman: cloud stat collection (13841909-bc98c672-eedd-40a4-aa3d-e7f72086b636)
+  via the postman-cli.md merge recipe: materialize full tree → new folder 'mock
+  events' with 'create mock event' (POST {{BACKEND_URL}}/add-event, the z-test
+  MASTER_START body) + 'delete mock events' (POST {{BACKEND_URL}}/delete-events,
+  {"projectId":"z-test"}) → lint → push (default strategy, merge by name) →
+  verify via collection get.
+- E2E on prod after deploy: create → 201 + hash bump + card appears; delete →
+  rows gone + hash bump + card disappears from open tabs.
+
 ## Task: rerun buttons, retrigger chips, 2-level timeline + stale-tag fix (2026-12-03)
 
 ### Plan (2026-12-03)
@@ -281,6 +306,44 @@ Verify: reproduce via a deferred dispatch + new tag push, or query
   deleted (1); test listener stopped.
 - REMAINING for go-live: (1) back env: FEAT_CALLBACK_BODY with poolId (+ TIK_URL sslip)
   + restart/redeploy back; (2) stat@web -d (env.js bakes at deploy); (3) re-probe.
+
+### Progress (2026-12-04, 6) — lost web deploy: diagnosed + recovered, chain LIVE
+- Incident (tag v1.0.34.1.0.44, dual bump, cold safe): flow processes back FIRST
+  (validation.ts pushes 'back' then 'web'); back burned its 6s safe budget → deferred to
+  noy (callback landed +3s, master ran, MASTER_END 08:40 — "stuck" impression was only
+  missing SLAVE telemetry lost while back restarted itself). The loop then advanced to
+  web with a fresh 6s budget — Vercel's 10s maxDuration killed the invocation mid-check,
+  BEFORE web reached the defer branch; its in-flight FLOW_START froze (hard kill ≠ axios
+  rejection → noy fallback .catch never ran) → ZERO web rows/trace. DB confirmed: no
+  web events since Dec 4; Dec-3 web-only tag deployed fine (single-ns fits the budget).
+  Root cause: the v1.0.42 budget fix is per-namespace; dual-bump tags spend 6s twice.
+- Twist found: noy.twc1.net (VH) is the instance flow defers through — the VDS noy unit
+  (pomi-doro.ru/noy) journal shows only /thru traffic, no wake-and-call. VH logs unreadable.
+- Recovery: POST flow /trigger-latest {"repo":"stat"} (Bearer, fired FROM the VDS —
+  vercel unreachable from the local shell). Attempt 1: FUNCTION_INVOCOCATION_TIMEOUT (same
+  10s math, cold safe again) — but its waitUntil work still landed (back redeployed
+  09:38:36-42). Attempt 2 (safe now warm): back + web dispatched in ~3s total; FLOW_RETRIGGER
+  markers; web run 47308871143 full cycle MASTER_START 09:41:42 → SLAVE_END. back also
+  redeployed 09:41 (fresh .env from safe → user's poolId BODY + sslip TIK_URL live).
+- CHAIN LIVE, deterministic probe: z-probe2 add-event 09:43:29 → SSE listener received
+  statehash cur 09:43:29.794Z (exact second) → feat callback (poolId body) → tik → sslip
+  → listener. Deployed web bundle (index.5b262719.js) carries the baked sslip TIK_URL
+  (stat@web has NO runtime env.js — parcel inlines env at build; /env.js 404s by design).
+  Probe rows deleted (2).
+- OPEN (flow task, later): dual-namespace 10s structural bug (shared/parallel safe budget),
+  callback.ts missing sendError on failure, noy wake-and-call single-shot no-retry.
+
+### Progress (2026-12-04, 7) — flow fix SHIPPED (v0.1.56)
+- flow repo: uncommitted sendStatEvent refactor committed first (487c879), then the fix
+  (b330093, tag v0.1.56.0.0.0): processTagDeploy dispatches namespaces via
+  Promise.allSettled (concurrent — worst case stays ~1.5s prelude + 6s safe budget + 1s
+  dispatch regardless of how many namespaces the tag bumped; per-ns catch flushes
+  run.sendError; ALL-fail rethrows the first reason = old semantics; partial failure
+  logs + 200); dispatch-callback catch now flushes run?.sendError (no more stranded
+  bare FLOW_START [deferred-resume]). activeRun var removed. tsc + build clean.
+- Deployed through its own pipeline (dogfood): safe was cold again → defer → noy resume
+  → MASTER_END 12:07:13. Distilled into seer goal 155
+  (flow-dual-namespace-tag-on-cold-safe-loses-the-2nd-namespace-10s-vercel-cap).
 
 ## Task: timeline top padding (2026-11-27, 2)
 

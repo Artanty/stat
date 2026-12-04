@@ -115,6 +115,45 @@ app.post('/add-event', async (req: Request, res: Response) => {
   }
 });
 
+// mock-event cleanup — deletes ALL events of a `z-`-prefixed (mock) project and
+// bumps the tik statehash so open web tabs refetch and drop the card. The `z-`
+// guard keeps this authless route from ever touching real telemetry (z-probe,
+// z-test, z-test-live… are the established mock projectIds).
+app.post('/delete-events', async (req: Request, res: Response) => {
+  const { projectId } = req.body as { projectId?: string };
+  if (!projectId || !projectId.startsWith('z-')) {
+    return res.status(400).json({ error: 'projectId is required and must be z- prefixed (mock rows only)' });
+  }
+
+  try {
+    const pool = createPool();
+    const connection = await pool.getConnection();
+    const [result] = await connection.query('DELETE FROM events WHERE projectId = ?', [projectId]);
+    connection.release();
+
+    // a direct DB delete bypasses the feat callback mounted on /add-event — bump
+    // the tik statehash ourselves so listening tabs refetch (body mirrors FEAT_CALLBACK_BODY)
+    let tikBumped = false;
+    if (process.env.TIK_URL) {
+      try {
+        await axios.post(`${process.env.TIK_URL}/updateEventsState`, {
+          poolId: 'stat',
+          stat__statehash: { cur: new Date().toISOString() },
+        }, { timeout: 3000 });
+        tikBumped = true;
+      } catch (e: any) {
+        appendErrorLog({ timestamp: new Date().toISOString(), route: '/delete-events', method: 'POST', error: `tik bump failed: ${e.message}` });
+      }
+    }
+
+    res.json({ deleted: (result as ResultSetHeader).affectedRows, tikBumped });
+  } catch (error: any) {
+    appendErrorLog({ timestamp: new Date().toISOString(), route: '/delete-events', method: 'POST', error: error.message, stack: error.stack });
+    console.log(error);
+    res.status(500).send(error?.message);
+  }
+});
+
 // request payload (all optional):
 // {
 //   "projectId": string,

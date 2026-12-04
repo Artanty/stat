@@ -208,12 +208,14 @@ export function buildFlowAttempts(events: DeployEventDto[]): DeployFlowAttemptDt
       openMaster(e);
     }
     const f = flow!;
-    if ((DEPLOY_STAGES as readonly string[]).includes(e.stage)) {
+    // flowAttempt.stages holds ONLY FLOW_* stages — MASTER_*/SLAVE_* belong
+    // strictly to each master attempt so attempt 1's SLAVE_START/END never leak
+    // into attempt 2 when attempt 2 has no slave events
+    if ((FLOW_STAGES as readonly string[]).includes(e.stage)) {
       const stage = e.stage as DeployStage;
       if (!f.stages[stage]) f.stages[stage] = e; // first occurrence of the stage in THIS flow execution
     }
     f.events.push(e);
-    f.hasError = f.hasError || e.isError === 1;
     f.endDate = e.eventDate;
     if (master && e.stage !== 'FLOW_START' && e.stage !== 'FLOW_END' && e.stage !== 'FLOW_ERROR') {
       const m = master as DeployAttemptDto;
@@ -225,6 +227,13 @@ export function buildFlowAttempts(events: DeployEventDto[]): DeployFlowAttemptDt
       m.hasError = m.hasError || e.isError === 1;
       m.endDate = e.eventDate;
     }
+  }
+  for (const f of flowAttempts) {
+    // flow execution's error status = latest master attempt when any ran (a
+    // successful serf rerun clears an earlier failed attempt), else flow-level
+    f.hasError = f.attempts.length > 0
+      ? f.attempts[f.attempts.length - 1].hasError
+      : !!f.stages.FLOW_ERROR && !f.stages.FLOW_END;
   }
   return flowAttempts;
 }
@@ -388,11 +397,22 @@ export async function fetchDeployRuns(pool: Pool, query: GetDeployRunsQuery = {}
             > (byRun.get(card.realRunIds[best])?.[byRun.get(card.realRunIds[best])!.length - 1]?.id ?? 0) ? i : best), 0)
         : -1;
       const workflowRunId = lastRunIdx >= 0 ? card.realRunIds[lastRunIdx] : `flow:${events[0].id}`;
-      // markers: latest occurrence wins
+      // markers + structural inference: explicit RETRIGGER / FLOW_RETRIGGER
+      // markers badge a rerun immediately on click (before the rerun starts);
+      // structural inference (2+ master attempts on one run id = action rerun,
+      // 2+ distinct gh run ids on one tag = flow rerun — defer-resume has only
+      // 1 run id) keeps badges intact even if a marker was dropped in transit
       const retriggerEvts = events.filter((e) => e.stage === 'RETRIGGER');
-      const retriggeredAt = retriggerEvts.length ? retriggerEvts[retriggerEvts.length - 1].eventDate : null;
+      const extraMasterAttempts = flowAttempts.flatMap((f) => f.attempts.slice(1));
+      const retriggered = retriggerEvts.length > 0 || extraMasterAttempts.length > 0;
+      const retriggeredAt = retriggerEvts.length
+        ? retriggerEvts[retriggerEvts.length - 1].eventDate
+        : (extraMasterAttempts.length ? extraMasterAttempts[extraMasterAttempts.length - 1].startDate : null);
       const flowRetriggerEvts = events.filter((e) => e.stage === 'FLOW_RETRIGGER');
-      const flowRetriggeredAt = flowRetriggerEvts.length ? flowRetriggerEvts[flowRetriggerEvts.length - 1].eventDate : null;
+      const flowRetriggered = flowRetriggerEvts.length > 0 || card.realRunIds.length > 1;
+      const flowRetriggeredAt = flowRetriggerEvts.length
+        ? flowRetriggerEvts[flowRetriggerEvts.length - 1].eventDate
+        : (card.realRunIds.length > 1 ? latestFlow.startDate : null);
       // run-level fields reflect the latest master attempt of the latest flow
       // execution (the CURRENT deploy state), not the first event — the tag of
       // a card is what its master events say it is
@@ -422,9 +442,9 @@ export async function fetchDeployRuns(pool: Pool, query: GetDeployRunsQuery = {}
         startDate: latestFlow.startDate,
         endDate: events[events.length - 1].eventDate,
         hasError: latestFlow.hasError,
-        retriggered: retriggeredAt !== null,
+        retriggered,
         retriggeredAt,
-        flowRetriggered: flowRetriggeredAt !== null,
+        flowRetriggered,
         flowRetriggeredAt,
         stages,
         events,

@@ -72,6 +72,41 @@ safe@ rows before stat deploy for the button to work.
   flow error + "github action not started". parcel build clean; mini envelope
   serves the corrected label.
 - back/.env.example documents both req recipes.
+
+### Live-test round 2 fixes (2026-12-04, after user tested rerun flow ✓ / rerun serf)
+Deployed as 1.0.33.1.0.42/43 (e249494 + eb7ad84); feat v4 = c60ba74; flow marker
+= 3d7aaa5. User findings on stat@web 1.0.33.1.0.43 (rerun flow at 21:58:53 →
+serf 47212457469, rerun serf at 22:02:52), DB rows 142513-142523:
+
+1. **No badge after rerun serf** — the RETRIGGER marker never reached stat: no
+   RETRIGGER row exists (also NO FLOW_RETRIGGER row for the rerun-flow click —
+   both markers lost). Root cause: flow's fire-and-forget axios.post runs AFTER
+   res.status(200).json() — Vercel freezes the lambda and kills in-flight I/O.
+   runContext FLOW_* events survive only by luck of scheduling; the markers
+   never did. FIX (flow): sendStatEvent() helper in runContext.ts — waitUntil()
+   around the send + noy wake-and-call fallback on failure; used by rerun.ts
+   (RETRIGGER), triggerTag.ts (FLOW_RETRIGGER), and runContext send().
+   Belt-and-suspenders (stat back): badges are now ALSO inferred structurally —
+   2+ master attempts on one run id ⇒ retriggered; 2+ distinct run ids on one
+   tag ⇒ flowRetriggered (a defer-resume has only 1 run id, so no false badge);
+   marker events still win when present.
+2. **Rerun attempt 2 showed attempt 1's SLAVE_START/END (same times)** —
+   flowAttempt.stages recorded ALL deploy stages, and the web merges
+   {...flowAttempt.stages, ...attempt.stages} → attempt 2 (no slave events yet)
+   inherited flow-level SLAVE_*. FIX (stat back): flowAttempt.stages keeps
+   FLOW_* only; master/slave stages live solely in each master attempt.
+   hasError at every level now = latest attempt's (a failed attempt 1 doesn't
+   keep attempt 2 / the card red; a deferred FLOW_ERROR attempt stays red only
+   while unresolved).
+3. **Footer "run 457469"** → now `run <flowCount> | <serfId6>` (e.g.
+   `run 2 | 457469`); flowOnly cards: `run N | flow (no gh action yet)`.
+
+Tests: case11 (slave leak + inference + error-clear) and case12 (2-runId flow
+inference vs defer-resume) added — 51/51 green. Verified against prod DB:
+stat@web 1.0.33.1.0.43 = run 2 | 457469, actionRetrig+flowRetrig true, flow 2
+attempts (1,1), att 2 stages MASTER-only, no slave leak. flow tsc clean, stat
+back tsc clean, web parcel build clean. UNCOMMITTED: stat (deployRuns.ts,
+DeployTab.tsx, test), flow (runContext.ts, rerun.ts, triggerTag.ts).
 - NOT yet live anywhere: feat v4 not pushed (buttons need it — pin means the
   'rerun serf' button would 404 until feat deploys), stat not committed,
   flow not committed. safe@ needs FEAT_REQ_TRIGGER_LATEST_* rows (see
@@ -165,6 +200,87 @@ Verify: reproduce via a deferred dispatch + new tag push, or query
 - NOT deployed — order: 1) feat `-d`, 2) provisioning curl on prod tik (encoded path!),
   3) stat `-d` (Render env rows FEAT_CALLBACK_*+TIK_URL; web env.js rows TIK_URL/TIK_TOKEN).
   Any row absent = old behavior (feature dormant, tikLive no-op).
+
+### Progress (2026-12-04) — tik provisioning added to the Postman `stat` collection
+- Via the know postman-cli.md safe-merge recipe (DNS-fix proxy 127.0.0.1:8899 —
+  dns.promises.Resolver, pause/resume CONNECT handshake; workspace `private`
+  a30e2adc…, collection stat 13841909-1c316079-…): full tree materialized to
+  /tmp/pm-stat, folder `tik provisioning` added — `save token file` (POST
+  {{TIK_URL}}/save-temp/save, path https%3A%2F%2Fstat.twc1.net, fileName
+  6989d47f99f70c6b.json = md5-16 of the token, data accessToken {{TIK_TOKEN}} +
+  userHandler stat) and `check token file` (save-temp/check) — plus collection
+  variables TIK_URL=https://188.225.26.46/tik + TIK_TOKEN. Pushed (merge by name,
+  all 9 existing requests intact, verified via collection get). Read-only prod
+  check returns validationResult:false (not provisioned yet — expected).
+- GOTCHA: 188.225.26.46 serves a hostname cert — Postman needs SSL verification
+  OFF on those two requests; the CLI local-yaml format DROPS both `settings:
+  sslVerification` and `protocolProfileBehavior.disableSSLVerification` silently
+  (lint passes, cloud gets null) — flip it in the app (request → Settings).
+- Provisioning itself NOT executed — run `save token file` in Postman when deploying.
+
+### Progress (2026-12-04, 2) — 'add event' requests fixed
+- Review vs back contract (app.ts POST /add-event, req.body only): the old GET 'add
+  event' was broken on every axis (no GET route, query params never read, `state`
+  instead of `stage`); the POST one was correct but minimal.
+- Fixed in the cloud collection: GET relic DELETED, POST body rewritten to the full
+  current field set (projectId, namespace, stage MASTER_START, isError, eventData as
+  STRING, workflow, workflowRunId, commitMessage, steps JSON-string, workflowRef,
+  apiVersion, runUrl, error) + Content-Type header + dead query params dropped.
+  push default strategy can't delete requests → delete+recreate (safe-merge precedent):
+  stat collection id CHANGED to 13841909-bc98c672-eedd-40a4-aa3d-e7f72086b636
+  (old 1c316079… deleted; full tree + TIK_* variables verified after recreate,
+  backup /tmp/stat-coll-after.json + mirror /tmp/pm-stat).
+
+### Progress (2026-12-04, 3) — TIK_URL cert fix: IP → pomi-doro.ru
+- Symptom: browser console `tikLive.ts:65 GET https://188.225.26.46/tik/sse/stat
+  net::ERR_CERT_COMMON_NAME_INVALID`. Cause: that IP serves a cert with CN=pomi-doro.ru
+  (the VH slot's bound domain) — browsers can't bypass CN mismatch in page JS, and the
+  BACK side fails the same way (Node fetch validates certs → feat-callback silently
+  erroring against the IP). tik.twc1.net does NOT resolve; the tik route prefix lives
+  under https://pomi-doro.ru/tik (health 200, cert valid to 2027-02).
+- Fixed here: Postman stat collection variable TIK_URL → https://pomi-doro.ru/tik
+  (merge-recipe push, verified round-trip; SSL-off toggle no longer needed there).
+  Provisioning verified DONE via hostname (validationResult true — storage is
+  host-agnostic, unaffected by the URL change).
+- REMAINING (user, deploy-time envs): change TIK_URL to https://pomi-doro.ru/tik in
+  stat@web env.js (safe) AND stat@back Render env (the TIK_URL row feeds
+  ${TIK_URL}/updateEventsState). No other changes needed — chain goes live after that.
+  SUPERSEDED by entry 4 below (pomi-doro.ru is paid and being dropped).
+
+### Progress (2026-12-04, 4) — free hostname for tik: 188-225-26-46.sslip.io (VDS)
+- Why: *.twc1.net subdomains are Timeweb-VH-locked (no A/AAAA control — user verified in
+  the panel); tik needs node = VDS-only; pomi-doro.ru is paid. sslip.io wildcard DNS
+  gives a free proper name: 188-225-26-46.sslip.io → the VDS, LE-certable.
+- On the VDS (ssh alias `totp-server`, key auth, sites-enabled/default backed up first):
+  certbot certonly --webroot -w /var/www/html -d 188-225-26-46.sslip.io (issued 1st try,
+  valid to 2027-03-03 — no sslip.io rate-limit hit); new sites-available/tik-sslip server
+  block: :80 acme+redirect, :443 ssl with /tik/ → 127.0.0.1:3202, SSE settings
+  (http 1.1, Connection "", proxy_buffering off, proxy_cache off, read_timeout 3600s —
+  the pomi-doro block lacks the long read timeout, SSE would drop every 60s there).
+  nginx -t ok, reloaded. Pre-existing noise: *.bak-* files in sites-enabled are loaded
+  too → harmless "conflicting server name pomi-doro.ru" warnings (predate this change).
+- VERIFIED: health 200, cert CN=188-225-26-46.sslip.io, SSE streams with auth (init
+  frame + 1s config broadcasts through nginx; token file valid — same tik instance).
+- Postman stat TIK_URL variable → https://188-225-26-46.sslip.io/tik (pushed, verified).
+- REMAINING (user, deploy-time envs): TIK_URL=https://188-225-26-46.sslip.io/tik in
+  stat@web env.js (safe) + stat@back Render TIK_URL row. pomi-doro.ru stays answering
+  until it lapses (both names live side by side; doro unaffected meanwhile).
+
+### Progress (2026-12-04, 5) — prod probe: tik runs AUTH-DISABLED → callback body needs poolId
+- Probe (SSE listener + POST add-event to prod back): 201 but NO hash bump. Direct tik
+  push revealed why: prod tik has PRJ_AUTH_ENABLED=false → authCtx ignores Bearer/
+  x-web-host-url and takes the pool key from body.poolId → updateEventsState 400s
+  ("poolId is required in body while auth is disabled"). With {"poolId":"stat",…} the
+  push lands and the listener gets the hash instantly (tik + sslip + listener path all
+  GREEN). Consequences: (a) FEAT_CALLBACK_BODY must include "poolId":"stat";
+  (b) the Bearer/x-web-host-url headers + the provisioned token are unnecessary on
+  prod (auth off) — harmless; the browser tikLive headers equally ignored (pool =
+  URL /sse/stat segment). (c) anyone can push to any pool on prod tik (pre-existing
+  exposure of auth-off, user's standing config).
+- feat.twc1.net serves callback v1 (+docs) — prerequisite met. Probe row z-probe
+  deleted (1); test listener stopped.
+- REMAINING for go-live: (1) back env: FEAT_CALLBACK_BODY with poolId (+ TIK_URL sslip)
+  + restart/redeploy back; (2) stat@web -d (env.js bakes at deploy); (3) re-probe.
 
 ## Task: timeline top padding (2026-11-27, 2)
 

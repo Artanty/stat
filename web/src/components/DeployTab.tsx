@@ -453,7 +453,12 @@ export const DeployTab: React.FC = () => {
                       {r.commitMessage || '—'}
                     </div>
                     <Text type="secondary" style={{ fontSize: 12 }}>
-                      {fmtDate(r.startDate)} · {r.flowOnly ? 'flow (no gh action yet)' : `run ${r.workflowRunId.slice(-6)}`}
+                      {fmtDate(r.startDate)} · {(() => {
+                        const flowCount = r.flowAttempts?.length || 1;
+                        return r.flowOnly
+                          ? `run ${flowCount} | flow (no gh action yet)`
+                          : `run ${flowCount} | ${r.workflowRunId.slice(-6)}`;
+                      })()}
                     </Text>
                   </div>
                 );

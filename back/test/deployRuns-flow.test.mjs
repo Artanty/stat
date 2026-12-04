@@ -195,4 +195,50 @@ const ev = (over) => ({ projectId: 'tik@github', namespace: 'back', ...over });
   check('case10: no card is flowOnly', runs.every((r) => r.flowOnly === false));
 }
 
+// --- case 11: serf rerun attempt 2 without slave events must NOT inherit
+// attempt 1's SLAVE_START/END (no leakage from flowAttempt.stages), sets
+// retriggered even if RETRIGGER marker was lost, and clears error if attempt 2 succeeds
+{
+  const pool = { query: async () => [rows([
+    ev({ stage: 'FLOW_START', eventData: JSON.stringify({ tag: '43' }), eventDate: '2026-12-03T21:58:53Z' }),
+    ev({ stage: 'FLOW_END', eventData: JSON.stringify({ tag: '43' }), eventDate: '2026-12-03T21:58:54Z' }),
+    ev({ stage: 'MASTER_START', workflowRunId: '47212457469', eventData: '43', eventDate: '2026-12-03T21:59:11Z' }),
+    ev({ stage: 'MASTER_END', workflowRunId: '47212457469', eventData: '43', eventDate: '2026-12-03T21:59:18Z' }),
+    ev({ stage: 'SLAVE_START', workflowRunId: '47212457469', eventData: '43', eventDate: '2026-12-03T21:59:26Z' }),
+    ev({ stage: 'SLAVE_ERROR', isError: 1, workflowRunId: '47212457469', eventData: '43', eventDate: '2026-12-03T22:00:18Z' }),
+    // attempt 2: serf rerun (same runId, no RETRIGGER marker, no slave events yet)
+    ev({ stage: 'MASTER_START', workflowRunId: '47212457469', eventData: '43', eventDate: '2026-12-03T22:02:52Z' }),
+    ev({ stage: 'MASTER_END', workflowRunId: '47212457469', eventData: '43', eventDate: '2026-12-03T22:02:58Z' }),
+  ])] };
+  const runs = await fetchDeployRuns(pool, {});
+  const r = runs[0];
+  const f = r.flowAttempts[0];
+  check('case11: flowAttempt.stages holds FLOW_* only (no SLAVE leak)', !f.stages.SLAVE_START && !f.stages.SLAVE_ERROR && !f.stages.MASTER_START, Object.keys(f.stages).join(','));
+  check('case11: attempt 1 keeps its SLAVE_START/ERROR', !!f.attempts[0].stages.SLAVE_START && !!f.attempts[0].stages.SLAVE_ERROR);
+  check('case11: attempt 2 has NO SLAVE stages', !f.attempts[1].stages.SLAVE_START && !f.attempts[1].stages.SLAVE_END && !f.attempts[1].stages.SLAVE_ERROR);
+  check('case11: card stages do NOT leak attempt 1 slave', !r.stages.SLAVE_START && !r.stages.SLAVE_ERROR);
+  check('case11: retriggered inferred from 2nd master attempt', r.retriggered === true && r.retriggeredAt === '2026-12-03T22:02:52Z', `${r.retriggered}/${r.retriggeredAt}`);
+  check('case11: flowRetriggered stays false (1 runId)', r.flowRetriggered === false);
+  check('case11: hasError cleared by passing attempt 2', r.hasError === false && f.hasError === false);
+}
+
+// --- case 12: 2 distinct runIds on same tag infers flowRetriggered even without
+// FLOW_RETRIGGER marker, while defer-resume (1 runId) keeps flowRetriggered false
+{
+  const pool = { query: async () => [rows([
+    ev({ stage: 'FLOW_START', eventData: JSON.stringify({ tag: '50' }), eventDate: '2026-12-03T21:56:43Z' }),
+    ev({ stage: 'FLOW_END', eventData: JSON.stringify({ tag: '50' }), eventDate: '2026-12-03T21:56:45Z' }),
+    ev({ stage: 'MASTER_START', workflowRunId: '1001', eventData: '50', eventDate: '2026-12-03T21:56:58Z' }),
+    ev({ stage: 'MASTER_END', workflowRunId: '1001', eventData: '50', eventDate: '2026-12-03T21:57:04Z' }),
+    ev({ stage: 'FLOW_START', eventData: JSON.stringify({ tag: '50' }), eventDate: '2026-12-03T21:58:53Z' }),
+    ev({ stage: 'FLOW_END', eventData: JSON.stringify({ tag: '50' }), eventDate: '2026-12-03T21:58:54Z' }),
+    ev({ stage: 'MASTER_START', workflowRunId: '1002', eventData: '50', eventDate: '2026-12-03T21:59:11Z' }),
+    ev({ stage: 'MASTER_END', workflowRunId: '1002', eventData: '50', eventDate: '2026-12-03T21:59:18Z' }),
+  ])] };
+  const runs = await fetchDeployRuns(pool, {});
+  const r = runs[0];
+  check('case12: flowRetriggered inferred from 2 runIds', r.flowRetriggered === true && r.flowRetriggeredAt === '2026-12-03T21:58:53Z');
+  check('case12: retriggered stays false', r.retriggered === false);
+}
+
 process.exit(failed ? 1 : 0);

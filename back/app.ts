@@ -132,14 +132,17 @@ app.post('/delete-events', async (req: Request, res: Response) => {
     connection.release();
 
     // a direct DB delete bypasses the feat callback mounted on /add-event — bump
-    // the tik statehash ourselves so listening tabs refetch (body mirrors FEAT_CALLBACK_BODY)
+    // the tik statehash ourselves so listening tabs refetch. Body = tik's
+    // updateEventsState contract (auth-off: poolId is the pool key; projectId
+    // prefix + data[].id form the "stat__statehash" entry, verified live).
     let tikBumped = false;
     if (process.env.TIK_URL) {
       try {
         await axios.post(`${process.env.TIK_URL}/updateEventsState`, {
           poolId: 'stat',
-          stat__statehash: { cur: new Date().toISOString() },
-        }, { timeout: 3000 });
+          projectId: 'stat@back',
+          data: [{ id: 'statehash', cur: new Date().toISOString(), tikAction: 'upsert' }],
+        }, { timeout: 5000 });
         tikBumped = true;
       } catch (e: any) {
         appendErrorLog({ timestamp: new Date().toISOString(), route: '/delete-events', method: 'POST', error: `tik bump failed: ${e.message}` });

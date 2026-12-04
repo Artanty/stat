@@ -25,6 +25,34 @@
 - E2E on prod after deploy: create → 201 + hash bump + card appears; delete →
   rows gone + hash bump + card disappears from open tabs.
 
+### Progress (2026-12-05)
+- back/app.ts `POST /delete-events`: {projectId} with `z-` guard (400 otherwise),
+  DELETE + inline tik bump, responds {deleted, tikBumped}. Deployed as f6cffed
+  (v1.0.35.1.0.44) + body fix afeacf3 (v1.0.36.1.0.44).
+- GOTCHA (found live): tik `updateEventsState` body =
+  `{poolId:'stat', projectId:'stat@back', data:[{id:'statehash', cur, tikAction:'upsert'}]}`
+  — auth-off authCtx takes the pool from body.poolId, and the handler prefixes
+  data[].id with projectId.split('@')[0] → entry stat__statehash. First attempt
+  used {poolId, stat__statehash:{cur}} → instant 500 INTERNAL_ERROR (missing
+  projectId/data). Verified the correct shape with a direct prod push + SSE
+  readback (cur=probe-direct-2) before fixing. Red herring en route: the first
+  prod delete coincided with the 1.0.35 deploy's own serf telemetry bumping the
+  hash, masking the failure until the direct probe 500'd.
+- Local e2e (back :3230 vs prod DB): guard 400 on stat@github; yesterday's
+  leftover z-test row cleaned (deleted:1); create→delete cycle + idempotent
+  re-delete (deleted:0). tikBumped=false locally (dev TIK_URL dead) — expected.
+- PROD e2e on 1.0.36: create 201 (id 142570) → hash cur = the event's landing
+  second (feat callback path); delete {deleted:1, tikBumped:true} → hash bumped
+  again (inline path). DB left with zero z- rows.
+- Postman: cloud stat collection merged via the postman-cli recipe — materialized
+  full tree, added folder 'mock events' with 'create mock event' (POST
+  {{STAT_back_domain}}/add-event, full z-test MASTER_START body incl. workflowRef/
+  runUrl) + 'delete mock events' (POST {{STAT_back_domain}}/delete-events
+  {"projectId":"z-test"}); lint 13/0/0; push merged (collection id UNCHANGED
+  13841909-bc98c672-eedd-40a4-aa3d-e7f72086b636, all 10 requests + TIK_URL/
+  TIK_TOKEN vars intact, round-trip verified via collection get). Ephemeral
+  mirror at /tmp/pm-stat2 (ws/ + build_ws.py + stat-coll.json backups).
+
 ## Task: rerun buttons, retrigger chips, 2-level timeline + stale-tag fix (2026-12-03)
 
 ### Plan (2026-12-03)

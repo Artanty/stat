@@ -53,6 +53,21 @@
   TIK_TOKEN vars intact, round-trip verified via collection get). Ephemeral
   mirror at /tmp/pm-stat2 (ws/ + build_ws.py + stat-coll.json backups).
 
+### Progress (2026-12-05, 2) — thru-noy variants + scaffolding cleanup
+- Added 'create mock event thru noy' + 'delete mock events thru noy' to the
+  mock events folder (orders 3000/4000): POST {{NOY_back_domain}}/thru with
+  JSON body {target, targetMethod:'post', targetBody} — targetBody as a NESTED
+  object (thru.py stringifies objects itself; verified against noy/back/thru.py
+  before shipping). Collection now 15 requests, id unchanged (merge push).
+- LIVE-verified both shapes through prod noy before pushing: create → mirrored
+  201 (id 142572) + tik hash bump on the landing second; delete → mirrored
+  {"deleted":1,"tikBumped":true} + second bump. DB left with zero z- rows.
+- Housekeeping: a `postman init` run from the stat root (user, hunting the
+  collection in the app) had materialized the ENTIRE private workspace into
+  stat/.postman + stat/postman (573 files, 40 collections) — verified pristine
+  (0 files modified after the pull) and deleted both dirs; cloud untouched.
+  Convention stands: stat keeps no Postman files; CLI round-trips via /tmp.
+
 ## Task: rerun buttons, retrigger chips, 2-level timeline + stale-tag fix (2026-12-03)
 
 ### Plan (2026-12-03)

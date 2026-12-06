@@ -40,6 +40,17 @@ app.use(versionInterceptor);
 // only this slot call, never a feature.
 await mountBackendFeatures(app);
 
+// openapi feat reads these for info.title/info.version (spec: feat/back/spec/openapi.md)
+app.set('openapi title', 'stat@back');
+app.set('openapi version', getVersion());
+
+// openapi feat convention (spec: feat/back/spec/openapi.md): JS has no docstrings —
+// a documented route wraps its handler so it carries .openapi = {summary, description}
+const documented = <H extends Function>(summary: string, description: string, handler: H): H => {
+  (handler as any).openapi = { summary, description };
+  return handler;
+};
+
 interface AddEventBody {
   projectId?: string;
   namespace?: string;
@@ -58,7 +69,9 @@ interface AddEventBody {
 }
 
 // telemetry ingestion — serf master/slave workflows POST their deploy events here
-app.post('/add-event', async (req: Request, res: Response) => {
+app.post('/add-event', documented('add telemetry event',
+  'serf master/slave workflows POST deploy events here; 201 {id}',
+  async (req: Request, res: Response) => {
   const { projectId, namespace, stage, isError, eventData, eventDate, workflow, workflowRunId, commitMessage, steps, workflowRef, apiVersion, runUrl, error } = req.body as AddEventBody;
 
   // Validate required fields
@@ -113,13 +126,15 @@ app.post('/add-event', async (req: Request, res: Response) => {
       res.status(500).send(error?.message);
     }
   }
-});
+}));
 
 // mock-event cleanup — deletes ALL events of a `z-`-prefixed (mock) project and
 // bumps the tik statehash so open web tabs refetch and drop the card. The `z-`
 // guard keeps this authless route from ever touching real telemetry (z-probe,
 // z-test, z-test-live… are the established mock projectIds).
-app.post('/delete-events', async (req: Request, res: Response) => {
+app.post('/delete-events', documented('delete mock events',
+  'deletes ALL events of a z- prefixed (mock) project and bumps the tik statehash',
+  async (req: Request, res: Response) => {
   const { projectId } = req.body as { projectId?: string };
   if (!projectId || !projectId.startsWith('z-')) {
     return res.status(400).json({ error: 'projectId is required and must be z- prefixed (mock rows only)' });
@@ -155,7 +170,7 @@ app.post('/delete-events', async (req: Request, res: Response) => {
     console.log(error);
     res.status(500).send(error?.message);
   }
-});
+}));
 
 // request payload (all optional):
 // {
@@ -165,7 +180,9 @@ app.post('/delete-events', async (req: Request, res: Response) => {
 //   "limit": number   // max runs returned, default 50
 // }
 // groups deploy events by workflowRunId into run objects (master/slave stages map)
-app.post('/get-deploy-runs', async (req: Request, res: Response) => {
+app.post('/get-deploy-runs', documented('deploy runs (grouped)',
+  'groups deploy events by workflowRunId into run objects (master/slave stages map)',
+  async (req: Request, res: Response) => {
   const body = req.body as GetDeployRunsBody;
 
   try {
@@ -184,11 +201,13 @@ app.post('/get-deploy-runs', async (req: Request, res: Response) => {
       res.status(500).send(error?.message);
     }
   }
-});
+}));
 
 // SDUI remote for the ext side-panel host: the /mini widget as a DivKit envelope,
 // latest run only, data baked in server-side (DivKit cards are pure data, no JS)
-app.get('/mini/envelope.json', async (_req: Request, res: Response) => {
+app.get('/mini/envelope.json', documented('mini widget envelope',
+  'SDUI remote for the ext side-panel host: /mini widget as a DivKit envelope, latest run, server-baked',
+  async (_req: Request, res: Response) => {
   try {
     const pool = createPool();
     const runs = await fetchDeployRuns(pool, { limit: 50 });
@@ -199,7 +218,7 @@ app.get('/mini/envelope.json', async (_req: Request, res: Response) => {
     console.log(error);
     res.status(500).json({ error: error?.message });
   }
-});
+}));
 
 // Global error handler – logs to back/storage/error.log
 app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {

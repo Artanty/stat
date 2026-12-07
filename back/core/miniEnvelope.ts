@@ -11,13 +11,17 @@ const COLORS = {
   green: '#52C41A',
   red: '#FF4D4F',
   blue: '#1677FF',
-  yellow: '#FAAD14',
+  gold: '#FAAD14',
+  purple: '#722ED1',
   gray: tc('#9CA3AF', '#8C8C8C'),
   unlit: tc('#6B7280', '#B0B7C3'),
   text: tc('#D1D5DB', '#1F2937'),
   strong: tc('#F9FAFB', '#111827'),
   line: tc('#4B5563', '#D1D5DB'),
 } as const;
+// phase color-code (web twin): flow gold, master serf action purple, slave
+// gh-action blue; green only for the terminal 'runtime started' row
+const PHASE = { flow: COLORS.gold, master: COLORS.purple, slave: COLORS.blue } as const;
 
 const MASTER_CHIPS = ['start', 'checkout', 'tech-stack', 'safe', 'env-created', 'push'];
 // flow (webhook service) step tags — mirrors web/src/deployTimeline.tsx FLOW_CHIPS
@@ -32,16 +36,18 @@ const HOSTING_BY_BRANCH: Record<string, string> = {
   'vds-workflow': 'vds',
 };
 
-type RunStatus = 'error' | 'running' | 'master-done' | 'done';
+type RunStatus = 'error' | 'running' | 'master-done' | 'done' | 'live';
 const STATUS_META: Record<RunStatus, { color: string; label: string }> = {
   error: { color: COLORS.red, label: 'error' },
   running: { color: COLORS.gray, label: 'running' },
-  'master-done': { color: COLORS.yellow, label: 'done' },
-  done: { color: COLORS.green, label: 'done' },
+  'master-done': { color: PHASE.master, label: 'master done' },
+  done: { color: PHASE.slave, label: 'done' },
+  live: { color: COLORS.green, label: 'live' },
 };
 
 const runStatus = (run: DeployRunDto): RunStatus => {
   if (run.stages.FLOW_ERROR || run.stages.MASTER_ERROR || run.stages.SLAVE_ERROR) return 'error';
+  if (run.stages.RUNTIME_START) return 'live';
   if (run.stages.SLAVE_END) return 'done';
   if (run.stages.MASTER_END) return 'master-done';
   return 'running';
@@ -107,13 +113,13 @@ const timelineRow = (color: string, t: string, time?: string, extraItems: Div[] 
   ...extraItems,
 ];
 
-// full chip row: every possible step, lit if taken in this run (colors only — lit green, unlit gray)
-const chipsRow = (steps: string[], chips: string[], top = 4): Div =>
+// full chip row: every possible step, lit in the row's phase color if taken in this run
+const chipsRow = (steps: string[], chips: string[], top = 4, litColor: string = PHASE.slave): Div =>
   hContainer(
     chips.map((c) =>
       text(c, {
         font_size: 10,
-        text_color: steps.includes(c) ? COLORS.green : COLORS.unlit,
+        text_color: steps.includes(c) ? litColor : COLORS.unlit,
         width: { type: 'wrap_content' },
         margins: { right: 8, top },
       })
@@ -145,10 +151,10 @@ const buildTimeline = (run: DeployRunDto): Div[] => {
   // start) means the serf action never started
   if (run.stages.FLOW_START) {
     const fSteps = flowSteps(run);
-    items.push(...timelineRow(COLORS.blue, 'flow — webhook', run.stages.FLOW_START.eventDate));
-    items.push(chipsRow(fSteps, FLOW_CHIPS));
+    items.push(...timelineRow(PHASE.flow, 'flow — webhook', run.stages.FLOW_START.eventDate));
+    items.push(chipsRow(fSteps, FLOW_CHIPS, 4, PHASE.flow));
     if (run.stages.FLOW_END) {
-      items.push(...timelineRow(COLORS.blue, 'flow end — dispatched', run.stages.FLOW_END.eventDate));
+      items.push(...timelineRow(PHASE.flow, 'flow end — dispatched', run.stages.FLOW_END.eventDate));
     } else if (run.stages.FLOW_ERROR) {
       items.push(
         ...timelineRow(COLORS.red, 'flow error', run.stages.FLOW_ERROR.eventDate, [
@@ -168,14 +174,14 @@ const buildTimeline = (run: DeployRunDto): Div[] => {
     }
   }
 
-  items.push(...timelineRow(COLORS.green, 'master start', run.stages.MASTER_START?.eventDate));
-  items.push(chipsRow(mSteps, MASTER_CHIPS.filter((c) => c !== 'push')));
+  items.push(...timelineRow(PHASE.master, 'master start', run.stages.MASTER_START?.eventDate));
+  items.push(chipsRow(mSteps, MASTER_CHIPS.filter((c) => c !== 'push'), 4, PHASE.master));
   items.push(dashedLine());
-  items.push(chipsRow(mSteps, BRANCH_CHIPS, 2));
-  items.push(chipsRow(mSteps, run.stages.MASTER_END ? ['push'] : [], 2));
+  items.push(chipsRow(mSteps, BRANCH_CHIPS, 2, PHASE.master));
+  items.push(chipsRow(mSteps, run.stages.MASTER_END ? ['push'] : [], 2, PHASE.master));
 
   if (run.stages.MASTER_END) {
-    items.push(...timelineRow(COLORS.green, 'master end — pushed to slave repo', run.stages.MASTER_END.eventDate));
+    items.push(...timelineRow(PHASE.master, 'master end — pushed to slave repo', run.stages.MASTER_END.eventDate));
   } else if (run.stages.MASTER_ERROR) {
     items.push(
       ...timelineRow(COLORS.red, 'master error', run.stages.MASTER_ERROR.eventDate, [
@@ -192,11 +198,11 @@ const buildTimeline = (run: DeployRunDto): Div[] => {
 
   const slaveActive = run.stages.SLAVE_START || run.stages.SLAVE_END || run.stages.SLAVE_ERROR;
   if (slaveActive) {
-    items.push(...timelineRow(COLORS.blue, 'slave start', run.stages.SLAVE_START?.eventDate));
+    items.push(...timelineRow(PHASE.slave, 'slave start', run.stages.SLAVE_START?.eventDate));
     const slaveChips = ['checkout', ...(sSteps.length ? sSteps : ['build', 'deploy']).filter((c) => c !== 'checkout')];
-    items.push(chipsRow(sSteps, slaveChips, 2));
+    items.push(chipsRow(sSteps, slaveChips, 2, PHASE.slave));
     if (run.stages.SLAVE_END) {
-      items.push(...timelineRow(COLORS.green, 'slave end — deployed', run.stages.SLAVE_END.eventDate));
+      items.push(...timelineRow(PHASE.slave, 'slave end — deployed', run.stages.SLAVE_END.eventDate));
     } else if (run.stages.SLAVE_ERROR) {
       items.push(
         ...timelineRow(COLORS.red, 'slave error', run.stages.SLAVE_ERROR.eventDate, [
@@ -219,9 +225,19 @@ const buildTimeline = (run: DeployRunDto): Div[] => {
   if (hosting) {
     const failed = !!run.stages.MASTER_ERROR || !!run.stages.SLAVE_ERROR;
     const live = !!run.stages.SLAVE_END || (!!run.stages.MASTER_END && !slaveWorkflowGenerated);
+    // hosting ends in the phase color that reached it (slave blue / platform
+    // purple) — green belongs to the terminal runtime row below only
     items.push(
-      ...timelineRow(failed ? COLORS.red : live ? COLORS.green : COLORS.gray, `hosting: ${hosting}`)
+      ...timelineRow(
+        failed ? COLORS.red : live ? (slaveWorkflowGenerated ? PHASE.slave : PHASE.master) : COLORS.gray,
+        `hosting: ${hosting}`
+      )
     );
+  }
+
+  // the very end — green only here: the backend booted after the deploy (feat stat-event)
+  if (run.stages.RUNTIME_START) {
+    items.push(...timelineRow(COLORS.green, 'runtime started', run.stages.RUNTIME_START.eventDate));
   }
 
   return items;
@@ -245,7 +261,7 @@ export function buildMiniEnvelope(run: DeployRunDto | null): Record<string, unkn
         // [status icon] projectName | namespace | version — 3 parts, status label lives in the icon color
         hContainer([
           text(
-            { done: '✓', 'master-done': '✓', error: '✕', running: '●' }[runStatus(run)],
+            { done: '✓', 'master-done': '✓', live: '✓', error: '✕', running: '●' }[runStatus(run)],
             { font_size: 12, text_color: status.color, width: { type: 'wrap_content' }, margins: { right: 6 } }
           ),
           text(run.projectId, { font_size: 13, text_color: COLORS.strong, font_weight: 'medium' }),
@@ -254,7 +270,7 @@ export function buildMiniEnvelope(run: DeployRunDto | null): Record<string, unkn
             ? [text(`v${run.tag}`, { font_size: 11, text_color: COLORS.blue, margins: { left: 8 } })]
             : []),
           ...(run.retriggered
-            ? [text('↻ retriggered', { font_size: 11, text_color: COLORS.yellow, margins: { left: 8 } })]
+            ? [text('↻ retriggered', { font_size: 11, text_color: COLORS.gold, margins: { left: 8 } })]
             : []),
         ]),
             text(run.commitMessage || '—', { margins: { top: 4 } }),

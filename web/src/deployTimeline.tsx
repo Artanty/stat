@@ -4,18 +4,36 @@ import { DeployEvent, DeployRun, DeployStage } from './api.service';
 
 const { Text } = Typography;
 
-export type RunStatus = 'error' | 'running' | 'master-done' | 'done';
+export type RunStatus = 'error' | 'running' | 'master-done' | 'done' | 'live';
 
-export const STATUS_META: Record<RunStatus, { badge: 'error' | 'success' | 'processing' | 'warning'; label: string }> = {
-  error: { badge: 'error', label: 'error' },
-  running: { badge: 'processing', label: 'running' },
-  // master finished without slave events = still a successful deploy (e.g. master-only run / slave telemetry missing)
-  'master-done': { badge: 'success', label: 'done' },
-  done: { badge: 'success', label: 'done' },
+// antd Badge takes either a status (error/processing/default) or a preset color —
+// purple/blue dots have no status equivalent, so the meta carries one of the two
+export interface BadgeSpec {
+  status?: 'error' | 'processing' | 'default';
+  color?: string;
+}
+
+export interface StatusMeta {
+  badge: BadgeSpec;
+  label: string;
+}
+
+// phase color-code: flow = gold, master serf action = purple, slave gh-action =
+// blue (the same presets as the 'flow retriggered' / 'action retriggered' tags);
+// GREEN only at the very end — the 'runtime started' confirmation (feat stat-event)
+export const STATUS_META: Record<RunStatus, StatusMeta> = {
+  error: { badge: { status: 'error' }, label: 'error' },
+  running: { badge: { status: 'processing' }, label: 'running' },
+  // master finished without slave events = the run ended at the master phase
+  'master-done': { badge: { color: 'purple' }, label: 'master done' },
+  done: { badge: { color: 'blue' }, label: 'done' },
+  // backend booted after the deploy (RUNTIME_START) = deploy confirmed live
+  live: { badge: { color: 'green' }, label: 'live' },
 };
 
 export const runStatus = (run: DeployRun): RunStatus => {
   if (run.stages.FLOW_ERROR || run.stages.MASTER_ERROR || run.stages.SLAVE_ERROR) return 'error';
+  if (run.stages.RUNTIME_START) return 'live';
   if (run.stages.SLAVE_END) return 'done';
   if (run.stages.MASTER_END) return 'master-done';
   return 'running';
@@ -31,6 +49,10 @@ export const MASTER_CHIPS = ['start', 'checkout', 'tech-stack', 'safe', 'env-cre
 export const FLOW_CHIPS = ['webhook-received', 'signature-verified', 'tag-parsed', 'prev-tag-resolved', 'namespaces-resolved', 'safe-version', 'dispatch'];
 export const BRANCH_CHIPS = ['vercel-json', 'render-yaml', 'ftp-workflow', 'vh-workflow', 'vds-workflow'];
 export const SLAVE_WORKFLOW_MARKS = ['ftp-workflow', 'vh-workflow', 'vds-workflow'];
+// timeline dot/chip colors per pipeline phase — gold flow, purple master serf
+// action, blue slave gh-action; green is reserved for the terminal 'runtime
+// started' row only (see STATUS_META)
+export const PHASE_COLORS = { flow: 'gold', master: 'purple', slave: 'blue' } as const;
 export const HOSTING_BY_BRANCH: Record<string, { name: string; color: string }> = {
   'vercel-json': { name: 'vercel', color: 'default' },
   'render-yaml': { name: 'render', color: 'blue' },
@@ -46,11 +68,16 @@ export interface TimelineItem {
   children: React.ReactNode;
 }
 
-// full chip row: every possible step, lit if taken in this run
-export const schemaChips = (steps: string[], chips: string[], lit: (c: string) => boolean) => (
+// full chip row: every possible step, lit in the row's phase color if taken in this run
+export const schemaChips = (
+  steps: string[],
+  chips: string[],
+  lit: (c: string) => boolean,
+  litColor: string = PHASE_COLORS.slave
+) => (
   <Space size={[4, 4]} wrap>
     {chips.map((c) => (
-      <Tag key={c} color={lit(c) ? 'green' : 'default'} style={{ opacity: lit(c) ? 1 : 0.55 }}>
+      <Tag key={c} color={lit(c) ? litColor : 'default'} style={{ opacity: lit(c) ? 1 : 0.55 }}>
         {c}
       </Tag>
     ))}
@@ -113,7 +140,7 @@ export const buildTimelineItems = (
   // (stat was cold) is still a flow execution worth showing
   if (stages.FLOW_START || stages.FLOW_ERROR) {
     const flowSteps = stages.FLOW_END?.steps ?? stages.FLOW_ERROR?.steps ?? stages.FLOW_START?.steps ?? [];
-    push('flow-start', 'blue', 'flow — webhook', stages.FLOW_START?.eventDate ?? stages.FLOW_ERROR?.eventDate, (
+    push('flow-start', PHASE_COLORS.flow, 'flow — webhook', stages.FLOW_START?.eventDate ?? stages.FLOW_ERROR?.eventDate, (
       <Space direction="vertical" size={2}>
         <Text type="secondary">github webhook → serf dispatch</Text>
         {actions?.flowStart}
@@ -122,10 +149,10 @@ export const buildTimelineItems = (
     items.push({
       key: 'flow-steps',
       color: 'gray',
-      children: schemaChips(flowSteps, FLOW_CHIPS, (c) => flowSteps.includes(c)),
+      children: schemaChips(flowSteps, FLOW_CHIPS, (c) => flowSteps.includes(c), PHASE_COLORS.flow),
     });
     if (stages.FLOW_END) {
-      push('flow-end', 'blue', 'flow end — dispatched', stages.FLOW_END.eventDate);
+      push('flow-end', PHASE_COLORS.flow, 'flow end — dispatched', stages.FLOW_END.eventDate);
     } else if (stages.FLOW_ERROR) {
       push('flow-error', 'red', 'flow error', stages.FLOW_ERROR.eventDate, (
         <Text type="secondary">last passed step: {flowSteps[flowSteps.length - 1] || '—'}</Text>
@@ -170,17 +197,17 @@ export const buildTimelineItems = (
       {actions?.masterStart}
     </Space>
   );
-  push('master-start', 'green', 'master start', stages.MASTER_START?.eventDate, masterLinks);
+  push('master-start', PHASE_COLORS.master, 'master start', stages.MASTER_START?.eventDate, masterLinks);
   items.push({
     key: 'master-steps',
     color: 'gray',
     children: (
       <Space direction="vertical" size={4} style={{ marginTop: 2 }}>
-        {schemaChips(masterSteps, MASTER_CHIPS.filter((c) => c !== 'push'), (c) => masterSteps.includes(c))}
+        {schemaChips(masterSteps, MASTER_CHIPS.filter((c) => c !== 'push'), (c) => masterSteps.includes(c), PHASE_COLORS.master)}
         <div style={{ borderTop: `1px dashed ${borderColor}`, width: 'fit-content', minWidth: 180 }} />
-        {schemaChips(masterSteps, BRANCH_CHIPS, (c) => masterSteps.includes(c))}
+        {schemaChips(masterSteps, BRANCH_CHIPS, (c) => masterSteps.includes(c), PHASE_COLORS.master)}
         <Space size={[4, 4]} wrap>
-          <Tag color={stages.MASTER_END ? 'green' : 'default'} style={{ opacity: stages.MASTER_END ? 1 : 0.55 }}>
+          <Tag color={stages.MASTER_END ? PHASE_COLORS.master : 'default'} style={{ opacity: stages.MASTER_END ? 1 : 0.55 }}>
             push
           </Tag>
         </Space>
@@ -188,7 +215,7 @@ export const buildTimelineItems = (
     ),
   });
   if (stages.MASTER_END) {
-    push('master-end', 'green', 'master end — pushed to slave repo', stages.MASTER_END.eventDate);
+    push('master-end', PHASE_COLORS.master, 'master end — pushed to slave repo', stages.MASTER_END.eventDate);
   } else if (stages.MASTER_ERROR) {
     // what failed: the error text the workflow sent (error column, api v3) + a direct
     // link to the failed run; falls back to the legacy bare row for old events
@@ -212,18 +239,19 @@ export const buildTimelineItems = (
   }
 
   if (stages.SLAVE_START || stages.SLAVE_END || stages.SLAVE_ERROR) {
-    push('slave-start', 'blue', 'slave start', stages.SLAVE_START?.eventDate);
+    push('slave-start', PHASE_COLORS.slave, 'slave start', stages.SLAVE_START?.eventDate);
     items.push({
       key: 'slave-steps',
       color: 'gray',
       children: schemaChips(
         slaveSteps,
         ['checkout', ...(slaveSteps.length ? slaveSteps : ['build', 'deploy']).filter((c) => c !== 'checkout')],
-        (c) => slaveSteps.includes(c)
+        (c) => slaveSteps.includes(c),
+        PHASE_COLORS.slave
       ),
     });
     if (stages.SLAVE_END) {
-      push('slave-end', 'green', 'slave end — deployed', stages.SLAVE_END.eventDate);
+      push('slave-end', PHASE_COLORS.slave, 'slave end — deployed', stages.SLAVE_END.eventDate);
     } else if (stages.SLAVE_ERROR) {
       push('slave-error', 'red', 'slave error', stages.SLAVE_ERROR.eventDate, (
         <Text type="secondary">last passed step: {slaveSteps[slaveSteps.length - 1] || '—'}</Text>
@@ -243,9 +271,12 @@ export const buildTimelineItems = (
   const live = !!stages.SLAVE_END || (!!stages.MASTER_END && !slaveWorkflowGenerated);
   const failed = !!stages.MASTER_ERROR || !!stages.SLAVE_ERROR;
   if (hosting) {
+    // the hosting dot ends in the color of the phase that reached it — slave
+    // (workflow branch) blue, master (platform deploys on push) purple; green
+    // is NOT used here, it belongs to the terminal 'runtime started' row only
     items.push({
       key: 'hosting',
-      color: failed ? 'red' : live ? 'green' : 'gray',
+      color: failed ? 'red' : live ? (slaveWorkflowGenerated ? PHASE_COLORS.slave : PHASE_COLORS.master) : 'gray',
       children: (
         <Space size={6}>
           <Text type="secondary">hosting:</Text>
@@ -258,6 +289,14 @@ export const buildTimelineItems = (
         </Space>
       ),
     });
+  }
+  // the very end — green ONLY here: the backend booted after the deploy (feat
+  // stat-event posts RUNTIME_START from the runtime's init phase, matched to
+  // this run by its serf-injected identity envs)
+  if (stages.RUNTIME_START) {
+    push('runtime-start', 'green', 'runtime started', stages.RUNTIME_START.eventDate, (
+      <Text type="secondary">backend booted — deploy live</Text>
+    ));
   }
   return items;
 };

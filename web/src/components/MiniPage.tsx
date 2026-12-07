@@ -122,7 +122,7 @@ export const MiniPage: React.FC = () => {
           <div style={block}>
             <Space direction="vertical" size={4} style={{ width: '100%' }}>
               <Space size={8} wrap>
-                <Badge status={STATUS_META[runStatus(run)].badge} text={STATUS_META[runStatus(run)].label} />
+                <Badge {...STATUS_META[runStatus(run)].badge} text={STATUS_META[runStatus(run)].label} />
                 {run.tag && <Tag color="blue">v{run.tag}</Tag>}
                 <Tag>{run.namespace}</Tag>
                 {run.retriggered && (

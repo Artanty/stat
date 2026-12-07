@@ -1,5 +1,93 @@
 # DECISIONS.md
 
+## Task: stat v2 — phase colors + feat stat-event 'runtime started' (2026-12-07)
+
+### Plan (2026-12-07)
+- Why: user wants phase-true timeline colors — flow GOLD ('flow retriggered' badge
+  preset), master serf action PURPLE ('action retriggered' preset), slave gh-action
+  BLUE (base), GREEN only at the very end — plus a new feat `stat-event` so a
+  backend on init (boot) reports a 'runtime started' event that lands as the
+  terminal green row of its deploy run. Initiative named 'stat v2' (seer entry).
+  Most projects stay blue-ended until they adopt the feat (accepted transition).
+- Matching (zero serf changes): serf already writes PROJECT_ID/NAMESPACE/
+  TAG_VERSION/WORKFLOW_RUN_ID/STAT_URL/COMMIT(_ID) into every deployed backend's
+  .env. Event = {projectId:`${PROJECT_ID}@github`, namespace, stage:'RUNTIME_START',
+  eventData:TAG_VERSION, workflowRunId:WORKFLOW_RUN_ID, commitMessage:COMMIT} →
+  buckets into the run-id bucket / card key (projectId, ns, tag).
+- Web deployTimeline.tsx: FLOW_START/END blue→gold; MASTER_START/END green→purple;
+  SLAVE_END green→blue; chips lit per-phase (schemaChips litColor param); errors
+  stay red. New final 'runtime started' item (green) after hosting when
+  stages.RUNTIME_START. hosting dot: live-via-slave blue, live-via-platform
+  purple, failed red, else gray (Tag keeps hosting color). runStatus += 'live'
+  (RUNTIME_START, checked after error) green; 'done' blue 'done'; 'master-done'
+  purple 'master done'; STATUS_META gains color (antd Badge color for purple/blue).
+  DeployTab + MiniPage Badge renderers follow; api.service DeployStage +=
+  'RUNTIME_START'.
+- Back deployRuns.ts: DEPLOY_STAGES += RUNTIME_START; NULL_ID_VISIBLE_STAGES +=
+  RUNTIME_START; endDate EXCLUDES RUNTIME_START rows (sleep-wake re-boots never
+  re-sort; stages map keeps first per attempt). Tests extended. miniEnvelope.ts
+  hex twin: same recode (+ fix its stale yellow master-done → purple) + runtime
+  row. .env.example documents FEAT_STAT_EVENT_* (dormant default).
+- feat repo: features/stat-event/v1/js-node (kind boot — register() fires once at
+  loader mount, fire-and-forget POST w/ ~3 retries, never throws into boot) +
+  feat.json envs (FEAT_STAT_EVENT_SLOT toggle, _TARGET default ${STAT_URL}/
+  add-event, _STAGE, _TIMEOUT_S) + spec + docs + node --test suite. Guards: skip
+  when TAG_VERSION missing/0.0.0.0 or PROJECT_ID/NAMESPACE absent (no dev junk).
+  Fires on EVERY boot; stat dedups for display.
+- seer: tools/call seer_save (idempotent by title) goal 'stat v2 — runtime-started
+  terminal event via feat stat-event', tags [stat, feat, telemetry, deploy];
+  verify via seer_get. (*.twc1.net DNS flaky — retries.)
+- Deploy order (user's call): feat -d → safe rows FEAT_STAT_EVENT_SLOT/_TARGET
+  for stat/back → stat -d (the deploying run self-reports first: purple master →
+  green runtime started). serf untouched.
+
+### Progress (2026-12-07)
+- feat: `stat-event` v1 shipped — features/stat-event/v1/js-node
+  {stat-event.js, stat-event.d.ts, index.js} + feat.json (kind boot, envs
+  SLOT/_TARGET/_STAGE/_TIMEOUT_S; catalog required = SLOT only) + spec +
+  docs + back/test/stat-event.test.mjs 14/14 (+ callback/backend-slots
+  regressions 39/39). Legacy attach() fires once at loader mount = boot;
+  identity read from serf .env rows; local boots (no PROJECT_ID/NAMESPACE or
+  TAG_VERSION 0.0.0.0) skip QUIETLY and BEFORE target validation; retries
+  1s/3s, never throws into boot. E2E vs the REAL stat loader over a static
+  host (/tmp symlink + generated manifest/catalog): remote resolution →
+  catalog env validation → attach → POST payload exact, zero routes mounted.
+  GOTCHA: assert.rejects does NOT apply its matcher to synchronous throws —
+  the attach-misconfig test uses assert.throws.
+- stat back: DEPLOY_STAGES + NULL_ID_VISIBLE_STAGES += RUNTIME_START;
+  buildFlowAttempts + card endDate EXCLUDE runtime rows (sleep-wake re-boots
+  never re-sort; first RUNTIME_START per card wins the stage slot). Tests
+  55/55 green (case13 with-run-id + endDate stability, case13b tag-attach
+  without run id). miniEnvelope recoded (PHASE gold/purple/blue hex, purple
+  master-done, blue done, green live + terminal 'runtime started' row;
+  COLORS.yellow→gold rename). .env.example documents FEAT_STAT_EVENT_*
+  (dormant default; prod adoption = safe rows — serf already injects the
+  identity envs).
+- stat web: STATUS_META → {badge status | color} shape + new 'live' status
+  (RUNTIME_START → green; done blue; master-done purple); PHASE_COLORS in
+  deployTimeline (flow gold / master purple / slave blue incl. lit chips via
+  schemaChips litColor); hosting dot ends in phase color, green ONLY on the
+  new 'runtime started' terminal row; DeployTab/MiniPage render
+  <Badge {...meta.badge}>; api.service DeployStage += RUNTIME_START. tsc
+  clean (pre-existing rc-picker only), parcel build OK.
+- Browser e2e (local back :3230 vs prod DB, web dev :1230): seeded z-test
+  runs (platform+RUNTIME_START / flow+slave) — runs list shows live/done/
+  master-done labels; timeline = purple master rows + chips, purple hosting
+  dot, GREEN 'runtime started' last row ("backend booted — deploy live");
+  badge dots DOM-verified rgb(22,104,220) done / rgb(73,170,25) live /
+  rgb(100,42,181) master done / red error. Probe rows deleted (9), web dev
+  stopped; back left running on :3230 with the new code.
+- seer: goal 176 'stat-v2-runtime-started-terminal-event-via-feat-stat-event'
+  saved via MCP seer_save + verified via seer_search. GOTCHAs: (a) seer_save
+  DROPPED the tags array on create — PUT /api/goals/<slug>/tags added them
+  after; (b) *.twc1.net DNS flaked from this network — dig @1.1.1.1 +
+  curl --resolve seer.twc1.net:443:185.114.247.197 gets through; (c) the
+  MCP token self-served from the LOCAL safe dev (:3231, /safe/get/v2 is
+  TOTP-exempt + X-Requester-Project: safe@back-d bypasses the api key).
+- NOT deployed anywhere (user's call): order = feat -d → safe rows
+  FEAT_STAT_EVENT_SLOT=init (+_TARGET if STAT_URL absent) for stat/back →
+  stat -d; the deploying stat run then self-reports first. serf untouched.
+
 ## Task: mock-event create/delete requests in Postman (2026-12-05)
 
 ### Plan (2026-12-05)

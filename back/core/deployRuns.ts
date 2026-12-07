@@ -11,7 +11,10 @@ export interface EventRow {
   [key: string]: unknown;
 }
 
-export const DEPLOY_STAGES = ['FLOW_START', 'FLOW_END', 'FLOW_ERROR', 'MASTER_START', 'MASTER_END', 'MASTER_ERROR', 'SLAVE_START', 'SLAVE_END', 'SLAVE_ERROR'] as const;
+// RUNTIME_START = the deployed backend booted (feat stat-event fires it from the
+// runtime's init phase) — the run's terminal green event, matched to the card by
+// its serf-injected identity envs (projectId/namespace/tag/eventData, run id when present)
+export const DEPLOY_STAGES = ['FLOW_START', 'FLOW_END', 'FLOW_ERROR', 'MASTER_START', 'MASTER_END', 'MASTER_ERROR', 'SLAVE_START', 'SLAVE_END', 'SLAVE_ERROR', 'RUNTIME_START'] as const;
 export type DeployStage = (typeof DEPLOY_STAGES)[number];
 
 export interface DeployEventDto {
@@ -119,7 +122,10 @@ const FLOW_STAGES = ['FLOW_START', 'FLOW_END', 'FLOW_ERROR'] as const;
 // arrives with no run id (the fresh serf run doesn't exist yet) and is attached
 // to the card by its tag
 const MARKER_STAGES = ['RETRIGGER', 'FLOW_RETRIGGER'] as const;
-const NULL_ID_VISIBLE_STAGES = [...FLOW_STAGES, 'FLOW_RETRIGGER'] as const;
+// runtime boots carry the tag in eventData, so they attach by tag even without a run id
+const NULL_ID_VISIBLE_STAGES = [...FLOW_STAGES, 'FLOW_RETRIGGER', 'RUNTIME_START'] as const;
+// runtime re-boots (hosting sleep-wake) must never move a card's activity dates
+const isRuntimeStage = (e: DeployEventDto): boolean => e.stage === 'RUNTIME_START';
 
 // the tag of an event, wherever it hides:
 // - master/slave events: eventData IS the plain tag string (serf convention)
@@ -216,7 +222,9 @@ export function buildFlowAttempts(events: DeployEventDto[]): DeployFlowAttemptDt
       if (!f.stages[stage]) f.stages[stage] = e; // first occurrence of the stage in THIS flow execution
     }
     f.events.push(e);
-    f.endDate = e.eventDate;
+    // RUNTIME_START lands in events/stages but never moves activity dates — a
+    // sleep-wake re-boot is not deploy activity and must not re-sort the card
+    if (!isRuntimeStage(e)) f.endDate = e.eventDate;
     if (master && e.stage !== 'FLOW_START' && e.stage !== 'FLOW_END' && e.stage !== 'FLOW_ERROR') {
       const m = master as DeployAttemptDto;
       if ((DEPLOY_STAGES as readonly string[]).includes(e.stage)) {
@@ -225,7 +233,7 @@ export function buildFlowAttempts(events: DeployEventDto[]): DeployFlowAttemptDt
       }
       m.events.push(e);
       m.hasError = m.hasError || e.isError === 1;
-      m.endDate = e.eventDate;
+      if (!isRuntimeStage(e)) m.endDate = e.eventDate;
     }
   }
   for (const f of flowAttempts) {
@@ -440,7 +448,9 @@ export async function fetchDeployRuns(pool: Pool, query: GetDeployRunsQuery = {}
         apiVersion,
         runUrl,
         startDate: latestFlow.startDate,
-        endDate: events[events.length - 1].eventDate,
+        // last NON-runtime activity (see buildFlowAttempts): the runtime row
+        // carries its own time, sleep-wake re-boots must not float old cards to the top
+        endDate: ([...events].reverse().find((e) => !isRuntimeStage(e)) ?? events[events.length - 1]).eventDate,
         hasError: latestFlow.hasError,
         retriggered,
         retriggeredAt,

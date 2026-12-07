@@ -13,6 +13,7 @@ import {
   fmtRange,
   fmtDate,
   runStatus,
+  type BadgeSpec,
 } from '../deployTimeline';
 
 const { Text, Title } = Typography;
@@ -21,7 +22,7 @@ interface ProjectRowProps {
   title: string;
   count: number;
   namespaces?: string[];
-  badge: 'error' | 'success' | 'processing' | 'warning' | 'default';
+  badge: BadgeSpec;
   selected: boolean;
   dimmed?: boolean;
   onSelect: () => void;
@@ -47,7 +48,7 @@ const ProjectRow: React.FC<ProjectRowProps> = ({ title, count, namespaces, badge
         opacity: dimmed ? 0.55 : 1,
       }}
     >
-      <Badge status={badge} />
+      <Badge {...badge} />
       <Text strong={selected} ellipsis style={{ flexShrink: 1, minWidth: 0 }}>{title}</Text>
       <Space size={2} wrap style={{ flexShrink: 0 }}>
         {(namespaces ?? []).map((ns) => (
@@ -343,7 +344,7 @@ export const DeployTab: React.FC = () => {
               <ProjectRow
                 title="all projects"
                 count={allVisibleCount}
-                badge={newestVisibleRun ? STATUS_META[runStatus(newestVisibleRun)].badge : 'default'}
+                badge={newestVisibleRun ? STATUS_META[runStatus(newestVisibleRun)].badge : { status: 'default' }}
                 selected={project === 'all'}
                 onSelect={() => setProject('all')}
               />
@@ -426,7 +427,7 @@ export const DeployTab: React.FC = () => {
                     }}
                   >
                     <Space size={6} wrap>
-                      <Badge status={meta.badge} text={meta.label} />
+                      <Badge {...meta.badge} text={meta.label} />
                       <Text strong>{r.projectId}</Text>
                       <Tag>{r.namespace}</Tag>
                       {r.tag && <Text type="secondary">v{r.tag}</Text>}

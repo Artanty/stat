@@ -26,7 +26,7 @@ export interface DeployEvent {
   error: string | null;
 }
 
-export type DeployStage = 'FLOW_START' | 'FLOW_END' | 'FLOW_ERROR' | 'MASTER_START' | 'MASTER_END' | 'MASTER_ERROR' | 'SLAVE_START' | 'SLAVE_END' | 'SLAVE_ERROR'
+export type DeployStage = 'FLOW_START' | 'FLOW_END' | 'FLOW_ERROR' | 'MASTER_START' | 'MASTER_END' | 'MASTER_ERROR' | 'SLAVE_START' | 'SLAVE_END' | 'SLAVE_ERROR' | 'RUNTIME_START'
 
 // one execution attempt of a run — a retriggered run re-runs the whole workflow
 // under the SAME workflowRunId; attempts are ordered oldest → newest

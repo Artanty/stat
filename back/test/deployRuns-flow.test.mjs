@@ -241,4 +241,35 @@ const ev = (over) => ({ projectId: 'tik@github', namespace: 'back', ...over });
   check('case12: retriggered stays false', r.retriggered === false);
 }
 
+// --- case 13: RUNTIME_START (feat stat-event boot report) joins the deploy card;
+// first boot wins the stage slot, endDate ignores sleep-wake re-boots (no re-sort)
+{
+  const pool = { query: async () => [rows([
+    ev({ stage: 'FLOW_START', eventData: JSON.stringify({ tag: '60' }), eventDate: '2026-12-07T10:00:00Z' }),
+    ev({ stage: 'FLOW_END', eventData: JSON.stringify({ tag: '60' }), eventDate: '2026-12-07T10:00:02Z' }),
+    ev({ stage: 'MASTER_START', workflowRunId: '1100', eventData: '60', eventDate: '2026-12-07T10:00:10Z' }),
+    ev({ stage: 'MASTER_END', workflowRunId: '1100', eventData: '60', eventDate: '2026-12-07T10:00:20Z' }),
+    ev({ stage: 'RUNTIME_START', workflowRunId: '1100', eventData: '60', eventDate: '2026-12-07T10:00:35Z' }),
+    ev({ stage: 'RUNTIME_START', workflowRunId: '1100', eventData: '60', eventDate: '2026-12-07T18:00:00Z' }),
+  ])] };
+  const runs = await fetchDeployRuns(pool, {});
+  check('case13: one card', runs.length === 1, String(runs.length));
+  const r = runs[0];
+  check('case13: RUNTIME_START staged (first boot wins)', !!r.stages.RUNTIME_START && r.stages.RUNTIME_START.eventDate === '2026-12-07T10:00:35Z', r.stages.RUNTIME_START?.eventDate);
+  check('case13: endDate ignores runtime re-boots', r.endDate === '2026-12-07T10:00:20Z', r.endDate);
+  check('case13: hasError false', r.hasError === false);
+  check('case13: attempt endDate also runtime-free', r.attempts[r.attempts.length - 1].endDate === '2026-12-07T10:00:20Z', r.attempts[r.attempts.length - 1].endDate);
+}
+
+// --- case 13b: RUNTIME_START without a run id attaches by its tag (eventData)
+{
+  const pool = { query: async () => [rows([
+    ev({ stage: 'MASTER_START', workflowRunId: '1101', eventData: '61' }),
+    ev({ stage: 'MASTER_END', workflowRunId: '1101', eventData: '61' }),
+    ev({ stage: 'RUNTIME_START', eventData: '61' }),
+  ])] };
+  const runs = await fetchDeployRuns(pool, {});
+  check('case13b: runtime joins by tag', runs.length === 1 && !!runs[0].stages.RUNTIME_START, JSON.stringify(runs.map(r => [r.tag, Object.keys(r.stages)])));
+}
+
 process.exit(failed ? 1 : 0);

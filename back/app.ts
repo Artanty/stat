@@ -46,8 +46,13 @@ app.set('openapi version', getVersion());
 
 // openapi feat convention (spec: feat/back/spec/openapi.md): JS has no docstrings —
 // a documented route wraps its handler so it carries .openapi = {summary, description}
-const documented = <H extends Function>(summary: string, description: string, handler: H): H => {
-  (handler as any).openapi = { summary, description };
+const documented = <H extends Function>(
+  summary: string,
+  description: string,
+  handler: H,
+  extras?: { body?: unknown; responses?: Record<string, unknown>; auth?: { header: string; template: string } },
+): H => {
+  (handler as any).openapi = { summary, description, ...(extras ?? {}) };
   return handler;
 };
 
@@ -126,7 +131,7 @@ app.post('/add-event', documented('add telemetry event',
       res.status(500).send(error?.message);
     }
   }
-}));
+}, { body: { projectId: 'demo@github', namespace: 'back', stage: 'DEPLOY', eventData: '1.0.1' } }));
 
 // mock-event cleanup — deletes ALL events of a `z-`-prefixed (mock) project and
 // bumps the tik statehash so open web tabs refetch and drop the card. The `z-`
@@ -170,7 +175,7 @@ app.post('/delete-events', documented('delete mock events',
     console.log(error);
     res.status(500).send(error?.message);
   }
-}));
+}, { body: { projectId: 'z-test' } }));
 
 // request payload (all optional):
 // {
@@ -201,7 +206,7 @@ app.post('/get-deploy-runs', documented('deploy runs (grouped)',
       res.status(500).send(error?.message);
     }
   }
-}));
+}, { body: { projectId: 'demo@github', limit: 20 } }));
 
 // SDUI remote for the ext side-panel host: the /mini widget as a DivKit envelope,
 // latest run only, data baked in server-side (DivKit cards are pure data, no JS)

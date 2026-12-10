@@ -84,6 +84,7 @@ app.post('/add-event', documented('add telemetry event',
     return res.status(400).json({ error: 'projectId, namespace, and stage are required' });
   }
 
+  
   // Base columns always present; deploy-telemetry columns only when provided
   const columns = ['projectId', 'namespace', 'stage', 'isError', 'eventData', 'eventDate'];
   const values: (string | boolean)[] = [projectId, namespace, stage, isError || false, eventData || '', eventDate || new Date().toISOString()];

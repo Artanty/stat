@@ -85,6 +85,7 @@ app.post('/add-event', documented('add telemetry event',
   }
 
   
+  
   // Base columns always present; deploy-telemetry columns only when provided
   const columns = ['projectId', 'namespace', 'stage', 'isError', 'eventData', 'eventDate'];
   const values: (string | boolean)[] = [projectId, namespace, stage, isError || false, eventData || '', eventDate || new Date().toISOString()];

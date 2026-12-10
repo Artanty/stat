@@ -292,10 +292,27 @@ export const buildTimelineItems = (
   }
   // the very end — green ONLY here: the backend booted after the deploy (feat
   // stat-event posts RUNTIME_START from the runtime's init phase, matched to
-  // this run by its serf-injected identity envs)
+  // this run by its serf-injected identity envs). Web deploys get the same row
+  // from feat deploy-verify with runUrl = the verified prod URL — the link is
+  // rendered whenever the event carries one (backends' boots don't)
   if (stages.RUNTIME_START) {
-    push('runtime-start', 'green', 'runtime started', stages.RUNTIME_START.eventDate, (
-      <Text type="secondary">backend booted — deploy live</Text>
+    const verifyFailed = !!stages.RUNTIME_START.isError;
+    push('runtime-start', verifyFailed ? 'red' : 'green', 'runtime started', stages.RUNTIME_START.eventDate, (
+      <Space direction="vertical" size={2}>
+        <Text type={verifyFailed ? 'danger' : 'secondary'}>
+          {verifyFailed ? 'verify failed — deploy not confirmed live' : 'backend booted — deploy live'}
+        </Text>
+        {verifyFailed && stages.RUNTIME_START.error && (
+          <Text type="danger" code style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+            {stages.RUNTIME_START.error}
+          </Text>
+        )}
+        {stages.RUNTIME_START.runUrl && (
+          <a href={stages.RUNTIME_START.runUrl} target="_blank" rel="noreferrer">
+            web live ↗
+          </a>
+        )}
+      </Space>
     ));
   }
   return items;

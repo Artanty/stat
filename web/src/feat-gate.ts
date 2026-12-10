@@ -20,7 +20,7 @@ declare global {
 
 /** Absolute URL of the app's own backend — the thing a failure means is asleep. */
 export function gateWakeTarget(): string {
-  return (process.env.BACKEND_URL || '').replace(/\/+$/, '') || window.location.origin;
+  return ((process.env.PRJ_BACKEND_URL || process.env.BACKEND_URL) || '').replace(/\/+$/, '') || window.location.origin;
 }
 
 /** noy@back proxy for the wake (NOY_URL env, set on deploy to the noy Timeweb VH
@@ -28,7 +28,7 @@ export function gateWakeTarget(): string {
  * poll can't wake Render cross-origin in prod, noy does it server-side
  * (GET {proxy}/make-wake-request?target=…&app=stat). */
 export function noyProxy(): string {
-  return (process.env.NOY_URL || '').replace(/\/+$/, '');
+  return (process.env.PRJ_NOY_URL || process.env.NOY_URL || '').replace(/\/+$/, '');
 }
 
 /** wake-up opts for the gate recovery payload and the <wake-server> attrs —
@@ -93,7 +93,7 @@ export function waitForFeatGate(): Promise<void> {
  * - otherwise → through the http-gate when it loaded (park + wake + retry on failure),
  *   plain fetch otherwise. */
 export function thruUrl(): string {
-  return (process.env.THRU_URL || '').replace(/\/+$/, '');
+  return (process.env.PRJ_THRU_URL || process.env.THRU_URL || '').replace(/\/+$/, '');
 }
 
 let thruReady: Promise<void> | null = null;

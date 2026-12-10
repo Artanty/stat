@@ -72,7 +72,7 @@ export function bootstrapFeatures(featUrl: string, backendUrl: string): FeatureC
   ];
 }
 
-export const BOOTSTRAP_FEATURES = bootstrapFeatures(process.env.FEAT_URL || '', process.env.BACKEND_URL || '');
+export const BOOTSTRAP_FEATURES = bootstrapFeatures(process.env.FEAT_URL || '', (process.env.PRJ_BACKEND_URL || process.env.BACKEND_URL) || '');
 
 /** The feat host (feat.twc1.net) is a cold Passenger app on Timeweb VH: after idle the
  * first request burst fails fast at connection level (~50ms, status 0) — script tags

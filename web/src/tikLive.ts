@@ -46,8 +46,8 @@ export interface TikLiveOptions {
  * Returns the stop function. No-op when env rows are missing.
  */
 export function connectTikLive(opts: TikLiveOptions): () => void {
-  const tikUrl = (process.env.TIK_URL ?? '').trim();
-  const token = (process.env.TIK_TOKEN ?? '').trim();
+  const tikUrl = (process.env.PRJ_TIK_URL ?? process.env.TIK_URL ?? '').trim();
+  const token = (process.env.PRJ_TIK_TOKEN ?? process.env.TIK_TOKEN ?? '').trim();
   if (tikUrl === '' || token === '') return () => {};
   const hostUrl = (process.env.TIK_WEB_URL ?? '').trim() || 'https://stat.twc1.net';
   const base = tikUrl.replace(/\/+$/, '');

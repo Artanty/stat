@@ -1,6 +1,8 @@
 import 'dotenv/config'
 import { gatedFetch } from './feat-gate';
-const API_URL = process.env.BACKEND_URL
+// safe api v2 emits app envs PRJ_-prefixed (PRJ_BACKEND_URL); the unprefixed
+// fallback keeps the local dev .env working
+const API_URL = process.env.PRJ_BACKEND_URL || process.env.BACKEND_URL
 
 export interface GetDeployRunsRequest {
   projectId?: string;

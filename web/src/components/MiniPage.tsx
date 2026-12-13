@@ -79,7 +79,7 @@ export const MiniPage: React.FC = () => {
   };
 
   return (
-    <div style={{ padding: 16, background: colors.background, minHeight: '100vh' }}>
+    <div style={{ padding: 16, background: colors.background, flex: 1, minHeight: 0, overflowY: 'auto', boxSizing: 'border-box' }}>
       {/* feat bootstrap slots (same infra as the deploy page) */}
       <FeatureSlot
         slot="app-init"
@@ -87,7 +87,7 @@ export const MiniPage: React.FC = () => {
       />
       <FeatureSlot slot="app-infra" />
 
-      <div style={{ width: 490, display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ width: 'min(490px, 100%)', display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={block}>
           <Space direction="vertical" size={6} style={{ width: '100%' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>

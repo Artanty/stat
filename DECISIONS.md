@@ -1075,3 +1075,61 @@ Verify: reproduce via a deferred dispatch + new tag push, or query
   POSTs flow /dispatch-callback, the deferred dispatch lands) must not keep the
   recovered run red. hasError recomputed without the FLOW_ERROR. Test case 6 in
   back/test/deployRuns-flow.test.mjs (18 checks green). Needs stat -d.
+
+### Plan (2026-12-12, 20) - mobile compact view
+- Smartphone width (<=768px) shows the existing compact MiniPage instead of the
+  3-column DeployTab: useIsMobile hook in App.tsx (matchMedia, live listener),
+  DeployPage <-> MiniPage swap inside ThemedApp. MiniPage column goes fluid
+  (min(490px, 100%)) so it fills a phone screen. No backend changes.
+
+### Progress (2026-12-12, 20) - mobile compact view
+- App.tsx: useIsMobile hook (matchMedia max-width 768px + change listener + window
+  resize fallback — the IAB webview never fires the mq 'change' event on viewport
+  resize, real browsers do; resize fallback covers both). App renders MiniPage when
+  mobile, DeployPage otherwise; MiniApp /mini route unchanged.
+- MiniPage.tsx: column width min(490px, 100%) so it fills a phone; outer div is now
+  a flex child scroll container (flex 1 + overflowY auto) because body is
+  overflow:hidden and the app wrapper is a fixed 100vh column.
+- Verified in browser at width 390 (MiniPage: project select + last switch +
+  reload) and 1280 (full 3-column DeployTab). Note: parcel dev server served a
+  STALE bundle until .parcel-cache was deleted (old hash kept re-serving); rm
+  .parcel-cache + restart fixed it. tsc: only the pre-existing rc-picker error;
+  parcel build clean. Needs stat -d to ship.
+- runs header (2026-12-12, 20b): DeployTab "X runs" header row no longer wraps —
+  outer Space -> plain flex row, left group ("X runs" + ns select) flex:1/minWidth:0
+  with Text ellipsis (antd Space items don't shrink, so plain divs); ns select and
+  right group (auto-reload + reload) flexShrink:0. Verified at 800px width: header
+  stays one line, text ellipsizes. Needs stat -d.
+
+### Plan (2026-12-13) - recovered FLOW_ERROR must not keep run red
+- Symptom (lang@github back v1.0.7.0.0.0): card shows red in sidebar/mini but
+  timeline looks fine. DB shape: START, START, FLOW_END (deferred-resume
+  dispatched), FLOW_ERROR (safe-cold defer-to-noy notice, event id AFTER the
+  FLOW_END id), MASTER_START, MASTER_END.
+- Root cause: buildFlowAttempts' hasError already forgives a FLOW_ERROR that
+  has FLOW_END (flow-level rule line 244; card hasError=false confirmed on
+  prod API), but the FLOW_ERROR STAGE stays in flowAttempt.stages and reaches
+  the card's merged run.stages — and every status derivation is
+  `stages.FLOW_ERROR || ... -> error` (web deployTimeline.tsx runStatus,
+  back miniEnvelope.ts runStatus). So a recovered run renders red.
+- Fix: (1) buildFlowAttempts drops f.stages.FLOW_ERROR when the same flow
+  execution also has FLOW_END (recovered deferral — same rule as hasError);
+  the raw event stays in f.events for the log. (2) belt-and-braces in both
+  runStatus fns: FLOW_ERROR only counts when the run has no FLOW_END.
+  Un-recovered errors (orphan FLOW_ERROR, ERROR with no END) stay red.
+- Tests: new case in back/test/deployRuns-flow.test.mjs mimicking the exact
+  prod id order (FLOW_ERROR id after FLOW_END id, same flow attempt) — stages
+  must not expose FLOW_ERROR, hasError false. Deploy: stat -d.
+
+### Progress (2026-12-13) - recovered FLOW_ERROR must not keep run red
+- back/core/deployRuns.ts buildFlowAttempts: flow attempt whose stages hold
+  BOTH FLOW_ERROR and FLOW_END drops the FLOW_ERROR stage (any event order —
+  the defer-to-noy notice can carry a later event id than the resume's END);
+  raw event stays in f.events. Card hasError was already false; now the merged
+  run.stages no longer redden status derivations either.
+- back/core/miniEnvelope.ts + web/src/deployTimeline.tsx runStatus: FLOW_ERROR
+  counts as error only when the run has NO FLOW_END (belt-and-braces — also
+  covers any other producer of run.stages).
+- Test case 6b (exact prod lang@back id order) in back/test/deployRuns-flow.test.mjs:
+  59/59 checks green. back tsc clean; web tsc shows only the pre-existing
+  rc-picker error; parcel build clean. Needs stat -d.

@@ -242,6 +242,11 @@ export function buildFlowAttempts(events: DeployEventDto[]): DeployFlowAttemptDt
     f.hasError = f.attempts.length > 0
       ? f.attempts[f.attempts.length - 1].hasError
       : !!f.stages.FLOW_ERROR && !f.stages.FLOW_END;
+    // a recovered deferral (FLOW_ERROR + FLOW_END in the SAME flow execution,
+    // any event order — the defer-to-noy notice can land after the resume's
+    // END) must not stay staged: every status derivation reads
+    // stages.FLOW_ERROR directly. The raw event stays in f.events for the log.
+    if (f.stages.FLOW_ERROR && f.stages.FLOW_END) delete f.stages.FLOW_ERROR;
   }
   return flowAttempts;
 }

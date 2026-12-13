@@ -32,7 +32,9 @@ export const STATUS_META: Record<RunStatus, StatusMeta> = {
 };
 
 export const runStatus = (run: DeployRun): RunStatus => {
-  if (run.stages.FLOW_ERROR || run.stages.MASTER_ERROR || run.stages.SLAVE_ERROR) return 'error';
+  // a recovered deferral (defer-to-noy notice + later successful dispatch)
+  // shows FLOW_END — only an UNRECOVERED flow error is a real error
+  if ((run.stages.FLOW_ERROR && !run.stages.FLOW_END) || run.stages.MASTER_ERROR || run.stages.SLAVE_ERROR) return 'error';
   if (run.stages.RUNTIME_START) return 'live';
   if (run.stages.SLAVE_END) return 'done';
   if (run.stages.MASTER_END) return 'master-done';

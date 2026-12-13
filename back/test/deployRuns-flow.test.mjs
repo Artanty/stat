@@ -103,6 +103,29 @@ const ev = (over) => ({ projectId: 'tik@github', namespace: 'back', ...over });
   check('case6: FLOW_END kept', !!r.stages.FLOW_END);
 }
 
+// --- case 6b: the 2026-12-13 lang@back shape — defer-to-noy ERROR event id
+// AFTER the resume's FLOW_END id (same flow execution, error is just the
+// deferral notice). One START,START dedupe + END + ERROR + master pair:
+// run.stages must not expose FLOW_ERROR (status derivations read it directly)
+{
+  const pool = { query: async () => [rows([
+    ev({ id: 1, stage: 'FLOW_START', eventData: JSON.stringify({ tag: '1.0.7.0.0.0' }) }),
+    ev({ id: 2, stage: 'FLOW_START', eventData: JSON.stringify({ tag: '1.0.7.0.0.0', deferred: true }) }),
+    ev({ id: 3, stage: 'FLOW_END', eventData: JSON.stringify({ tag: '1.0.7.0.0.0' }), steps: '["deferred-resume","safe-version","dispatch"]' }),
+    ev({ id: 4, stage: 'FLOW_ERROR', isError: 1, eventData: JSON.stringify({ tag: '1.0.7.0.0.0', deferred_to_noy: true, error: 'safe cold (total budget of 6000ms exhausted) — dispatch deferred to noy wake-and-callback' }) }),
+    ev({ id: 5, stage: 'MASTER_START', workflowRunId: '49112240458', eventData: '1.0.7.0.0.0' }),
+    ev({ id: 6, stage: 'MASTER_END', workflowRunId: '49112240458', eventData: '1.0.7.0.0.0' }),
+  ])] };
+  const runs = await fetchDeployRuns(pool, {});
+  const r = runs.find((x) => x.workflowRunId === '49112240458');
+  check('case6b: one run', runs.length === 1 && !!r, JSON.stringify(runs.map(x => x.workflowRunId)));
+  check('case6b: recovered FLOW_ERROR not staged (ERROR id after END id)', !r.stages.FLOW_ERROR, Object.keys(r.stages));
+  check('case6b: hasError false', r.hasError === false);
+  check('case6b: FLOW_END kept', !!r.stages.FLOW_END);
+  check('case6b: raw error event kept in log', r.events.some((e) => e.stage === 'FLOW_ERROR'));
+  check('case6b: flow attempt also clean', !r.flowAttempts[0].stages.FLOW_ERROR, Object.keys(r.flowAttempts[0].stages));
+}
+
 // --- case 7: the production v0.0.19/v0.0.21 bug — a defer-resume flow pair of
 // tag A must NOT hop onto tag B's card (positional merge hopped it before);
 // each card is labeled by ITS OWN tag (ids mimic stat DB rows 142467-142485)

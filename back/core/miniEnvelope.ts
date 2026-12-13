@@ -46,10 +46,15 @@ const STATUS_META: Record<RunStatus, { color: string; label: string }> = {
 };
 
 const runStatus = (run: DeployRunDto): RunStatus => {
-  if (run.stages.FLOW_ERROR || run.stages.MASTER_ERROR || run.stages.SLAVE_ERROR) return 'error';
-  if (run.stages.RUNTIME_START) return 'live';
-  if (run.stages.SLAVE_END) return 'done';
-  if (run.stages.MASTER_END) return 'master-done';
+  const stages = run.stages;
+  // a recovered deferral (defer-to-noy notice + later successful dispatch)
+  // shows FLOW_END — only an UNRECOVERED flow error is a real error
+  // a recovered deferral (defer-to-noy notice + later successful dispatch)
+  // shows FLOW_END — only an UNRECOVERED flow error is a real error
+  if ((stages.FLOW_ERROR && !stages.FLOW_END) || stages.MASTER_ERROR || stages.SLAVE_ERROR) return 'error';
+  if (stages.RUNTIME_START) return 'live';
+  if (stages.SLAVE_END) return 'done';
+  if (stages.MASTER_END) return 'master-done';
   return 'running';
 };
 

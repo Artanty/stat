@@ -373,21 +373,21 @@ export const DeployTab: React.FC = () => {
         </Col>
         <Col span={7} style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0 }}>
-            <Space style={{ width: '100%', justifyContent: 'space-between' }}>
-              <Space size={8}>
-                <Text type="secondary">{visibleRuns.length} runs</Text>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, width: '100%' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
+                <Text type="secondary" ellipsis style={{ flexShrink: 1, minWidth: 0 }}>{visibleRuns.length} runs</Text>
                 <Select
                   size="small"
                   value={namespace}
                   onChange={changeNamespace}
-                  style={{ minWidth: 90 }}
+                  style={{ flexShrink: 0, minWidth: 90 }}
                   options={[
                     { value: 'all', label: 'all ns' },
                     ...namespaces.map((ns) => ({ value: ns, label: ns })),
                   ]}
                 />
-              </Space>
-              <Space size={8}>
+              </div>
+              <Space size={8} style={{ flexShrink: 0 }}>
                 <Select
                   size="small"
                   value={autoReload}
@@ -403,7 +403,7 @@ export const DeployTab: React.FC = () => {
                   reload
                 </Button>
               </Space>
-            </Space>
+            </div>
             <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
             <List
               size="small"

@@ -1,11 +1,12 @@
 import React, { createElement, useEffect, useState } from 'react';
-import { BOOTSTRAP_FEATURES, featHostReady, type FeatureConfig } from './feat';
+import { BOOTSTRAP_FEATURES, featHostReady, featJsonRows, type FeatureConfig } from './feat';
 
-/** A named mount point for a remote feat web-component (plst@web's FeatureSlot,
- * bootstrap-rows only — stat has no runtime features config to fetch). Loads the
- * bundle and renders the element; `attrs` are build-time values, never a runtime
- * fetch. Failure behavior is deliberate: if the script fails or the element is
- * unknown the slot renders nothing — a feature must never break the hosting page. */
+/** A named mount point for a remote feat web-component (plst@web's FeatureSlot
+ * pattern). Rows come from TWO sources: baked bootstrap rows (boot-critical: the
+ * wake/gate infra must load without any fetch) merged over the runtime /feat.json
+ * rows (deploy config — serf writes the file from the project's safe FEAT_* rows).
+ * Failure behavior is deliberate: if the script fails or the element is unknown the
+ * slot renders nothing — a feature must never break the hosting page. */
 
 // One script per URL no matter how many slots render or re-render.
 const loadedScripts = new Map<string, Promise<void>>();
@@ -35,7 +36,15 @@ export function FeatureSlot({
   slot: string;
   attrs?: Record<string, string>;
 }) {
-  const rows = BOOTSTRAP_FEATURES.filter((f) => f.slot === slot);
+  const [runtimeRows, setRuntimeRows] = useState<FeatureConfig[]>([]);
+  useEffect(() => {
+    let alive = true;
+    featJsonRows().then((rows) => alive && setRuntimeRows(rows));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const rows = [...runtimeRows, ...BOOTSTRAP_FEATURES].filter((f) => f.slot === slot);
   return (
     <>
       {rows.map((feature) => (

@@ -67,12 +67,29 @@ export function bootstrapFeatures(featUrl: string, backendUrl: string): FeatureC
     row('app-infra', 'bus', 'v1'),
     row('app-infra', 'global-loading', 'v1'),
     row('app-infra', 'http-gate', 'v2'),
-    row('app-version', 'version-display', 'v4', 'deploy-info'),
     ...retriggerRows,
   ];
 }
 
 export const BOOTSTRAP_FEATURES = bootstrapFeatures(process.env.FEAT_URL || '', (process.env.PRJ_BACKEND_URL || process.env.BACKEND_URL) || '');
+
+/** Runtime feature rows from /feat.json — written by serf master from the project's
+ * safe FEAT_* rows (the backend-slots convention, web side) into public/, so which
+ * features mount is DEPLOY CONFIG, not code. Same-origin static file: no backend
+ * round-trip, available before (and regardless of) the back being awake. The cached
+ * promise always RESOLVES — a missing/broken file just means no extra rows (dev). */
+let featJsonPromise: Promise<FeatureConfig[]> | null = null;
+export function featJsonRows(): Promise<FeatureConfig[]> {
+  if (!featJsonPromise) {
+    featJsonPromise = fetch('/feat.json', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : { features: [] }))
+      .then((cfg: { features?: unknown }) =>
+        Array.isArray(cfg.features) ? (cfg.features as FeatureConfig[]) : [],
+      )
+      .catch(() => [] as FeatureConfig[]);
+  }
+  return featJsonPromise;
+}
 
 /** The feat host (feat.twc1.net) is a cold Passenger app on Timeweb VH: after idle the
  * first request burst fails fast at connection level (~50ms, status 0) — script tags

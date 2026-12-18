@@ -27,10 +27,9 @@ export const DeployPage: React.FC = () => {
         attrs={{ target: gateWakeTarget(), project: 'stat', manual: '', ...wakeOpts() }}
       />
       <FeatureSlot slot="app-infra" />
-      <FeatureSlot
-        slot="app-version"
-        attrs={{ version: process.env.TAG_VERSION || '0.0.0.0', project: 'stat', namespace: 'web' }}
-      />
+      {/* app-version: row + attrs (src=/version.json) come from /feat.json at
+          runtime — safe FEAT_VERSION_DISPLAY_* rows, no baked TAG_VERSION env */}
+      <FeatureSlot slot="app-version" />
       <DeployTab />
     </div>
   );

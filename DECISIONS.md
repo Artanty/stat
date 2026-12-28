@@ -1133,3 +1133,37 @@ Verify: reproduce via a deferred dispatch + new tag push, or query
 - Test case 6b (exact prod lang@back id order) in back/test/deployRuns-flow.test.mjs:
   59/59 checks green. back tsc clean; web tsc shows only the pre-existing
   rc-picker error; parcel build clean. Needs stat -d.
+
+### Plan (2026-12-28) - runtime-only run renders empty timeline
+- Symptom: lang@github back v1.0.7.0.0.0 card (run 49112240458, shown "240458")
+  is green "live" but its timeline is completely empty.
+- Data shape (prod API): the card holds ONLY 12 RUNTIME_START events (the tag's
+  flow/master telemetry never reached stat — lost in the Render-cold window;
+  every backend sleep-wake re-posts RUNTIME_START with the serf-injected run id,
+  which is why the card exists at all and keeps "living").
+- Root cause: web deployTimeline.tsx buildTimelineItems renders the green
+  'runtime started' row only at the very END, after master/slave rendering —
+  and `if (!stages.MASTER_START) return items;` bails out (empty array) long
+  before it. A card with no FLOW_* and no MASTER_* stages shows nothing even
+  though stages.RUNTIME_START exists (runStatus reads it → 'live' badge).
+- Fix: extract the runtime-start row into a helper and also push it (with a
+  gray explanatory row "no flow/master telemetry recorded") before BOTH early
+  returns: the flow-only return inside the FLOW branch and the no-MASTER_START
+  return. Normal runs unchanged (keys disjoint paths, single render).
+- Test: no web test harness for buildTimelineItems — verify by building +
+  reasoning over the prod JSON; back untouched. Deploy: stat -d.
+
+### Progress (2026-12-28) - runtime-only run renders empty timeline
+- deployTimeline.tsx buildTimelineItems: RUNTIME_START row extracted into
+  pushRuntimeStart() (defined before first use); called on all three exits:
+  the flow-only return, the no-MASTER_START return, and the normal end.
+- The no-MASTER_START exit additionally prepends a gray "no flow/master
+  telemetry recorded for this run" row when the card has no FLOW_* stages
+  either (pure runtime-only card) — the 240458 card now explains itself
+  instead of rendering blank.
+- Verified: tsc clean (only the pre-existing rc-picker error), parcel build
+  clean. Normal-run rendering path unchanged (same single runtime row, same
+  key). Back untouched. Needs stat -d to ship.
+
+### Progress (2026-12-29) - ship
+- web 1.0.56, tag v1.0.45.1.0.56, pushed (runtime-only timeline fix).
